@@ -1,0 +1,264 @@
+diff --git a/crates/ai-memory-store/src/ops.rs b/crates/ai-memory-store/src/ops.rs
+index 2a35e0600..aa75af1c1 100644
+--- a/crates/ai-memory-store/src/ops.rs
++++ b/crates/ai-memory-store/src/ops.rs
+@@ -6620,13 +6620,13 @@ fn handoff_fields(h: &NewHandoff) -> StoreResult<HandoffFields> {
+     })
+ }
+ 
+-/// A newer automatic handoff from the exact same cwd is the only one that
+-/// can ever win there, even before a SessionStart occurs. Bound abandoned
++/// Keep the newest work, even if an old SessionEnd arrived last from the spool.
++/// Run after insertion or refresh, in the same transaction. Bound abandoned
+ /// same-directory sessions without touching deliberate manual handoffs or
+ /// independent parent/sibling cwd scopes — and without crossing an operator
+ /// boundary: the same directory inside a shared container is the norm, so
+ /// owner equality is the only thing keeping one operator's SessionEnd from
+-/// retiring another's pending baton. `keep` spares the baton being refreshed.
++/// retiring another's pending baton.
+ ///
+ /// Another session that is still open owns its turn-checkpoint baton and
+ /// refreshes it itself, so it is spared too: with parallel sessions in one
+@@ -6635,7 +6635,7 @@ fn expire_same_cwd_auto_handoffs(
+     conn: &Transaction<'_>,
+     h: &NewHandoff,
+     cwd: Option<&str>,
+-    keep: Option<&HandoffId>,
++    published: &HandoffId,
+     now: i64,
+ ) -> StoreResult<()> {
+     // Preserve the original cwd for display. Only drive and UNC paths get
+@@ -6643,22 +6643,47 @@ fn expire_same_cwd_auto_handoffs(
+     let windows_cwd = cwd
+         .map(crate::reader::normalize_cwd)
+         .filter(|path| crate::reader::is_windows_style_path(path));
++    // A claim covers the work available when the baton was written. Do not
++    // attribute a resumed session's later work to a previously claimed baton.
++    // A session without retained substantive rows keeps publication order.
++    // Pin the session index: a project-wide reverse scan on a delayed end
++    // would walk every other session's newer observations on the writer.
++    let sql = format!(
++        "WITH candidates AS MATERIALIZED ( \
++             SELECT id, from_session_id, state, created_at FROM handoffs \
++             WHERE workspace_id = ?1 AND project_id = ?2 AND owner_user IS ?4 \
++               AND from_session_id IS NOT NULL AND manual = 0 \
++               AND (state = 'open' OR (state = 'accepted' AND created_at >= ( \
++                   SELECT MAX(created_at) FROM observations INDEXED BY idx_observations_session \
++                   WHERE session_id = ?6 AND workspace_id = ?1 AND project_id = ?2 \
++                     AND {work}))) \
++               AND (cwd IS ?3 OR (?7 IS NOT NULL AND \
++                    rtrim(replace(cwd, '\\', '/'), '/') = ?7 COLLATE NOCASE)) \
++               AND (from_session_id IS ?6 OR NOT EXISTS ( \
++                   SELECT 1 FROM sessions s \
++                   WHERE s.id = handoffs.from_session_id AND s.ended_at IS NULL)) \
++         ), winner AS ( \
++             SELECT h.id FROM candidates h \
++             ORDER BY COALESCE(( \
++                 SELECT MAX(o.created_at) FROM observations o INDEXED BY idx_observations_session \
++                 WHERE o.session_id = h.from_session_id AND o.workspace_id = ?1 \
++                   AND o.project_id = ?2 AND o.created_at <= h.created_at AND {work} \
++             ), h.created_at) DESC, h.state = 'accepted' DESC, h.id IS ?5 DESC, \
++                h.created_at DESC, h.id DESC LIMIT 1 \
++         ) \
++         UPDATE handoffs SET state = 'expired' \
++         WHERE id IN (SELECT id FROM candidates WHERE state = 'open' \
++                       AND id IS NOT (SELECT id FROM winner))",
++        work = crate::reader::SUBSTANTIVE_OBSERVATION_KIND_SQL
++    );
+     let expired = conn.execute(
+-        "UPDATE handoffs SET state = 'expired' \
+-         WHERE workspace_id = ?1 AND project_id = ?2 \
+-           AND state = 'open' AND from_session_id IS NOT NULL AND manual = 0 \
+-           AND (cwd IS ?3 OR (?7 IS NOT NULL AND \
+-                rtrim(replace(cwd, '\\', '/'), '/') = ?7 COLLATE NOCASE)) \
+-           AND owner_user IS ?4 AND id IS NOT ?5 \
+-           AND (from_session_id IS ?6 OR NOT EXISTS ( \
+-               SELECT 1 FROM sessions s \
+-               WHERE s.id = handoffs.from_session_id AND s.ended_at IS NULL))",
++        &sql,
+         params![
+             h.workspace_id.as_bytes(),
+             h.project_id.as_bytes(),
+             cwd,
+             h.owner_user.as_deref(),
+-            keep.map(HandoffId::as_bytes),
++            published.as_bytes(),
+             h.from_session_id.as_ref().map(|s| &s.as_bytes()[..]),
+             windows_cwd.as_deref()
+         ],
+@@ -6682,7 +6707,6 @@ fn expire_same_cwd_auto_handoffs(
+ fn refresh_handoff_row(conn: &Transaction<'_>, id: &HandoffId, h: &NewHandoff) -> StoreResult<()> {
+     let now = Timestamp::now().as_microsecond();
+     let fields = handoff_fields(h)?;
+-    expire_same_cwd_auto_handoffs(conn, h, fields.cwd.as_deref(), Some(id), now)?;
+     conn.execute(
+         "UPDATE handoffs SET cwd = ?2, summary = ?3, open_questions = ?4, next_steps = ?5, \
+          files_touched = ?6, created_at = ?7 WHERE id = ?1 AND state = 'open'",
+@@ -6696,6 +6720,7 @@ fn refresh_handoff_row(conn: &Transaction<'_>, id: &HandoffId, h: &NewHandoff) -
+             now
+         ],
+     )?;
++    expire_same_cwd_auto_handoffs(conn, h, fields.cwd.as_deref(), id, now)?;
+     audit(
+         conn,
+         "refresh_handoff",
+@@ -6726,9 +6751,6 @@ fn insert_handoff_row(
+     let from_session: Option<&[u8]> = h.from_session_id.as_ref().map(|s| &s.as_bytes()[..]);
+     let from_agent = h.from_agent.as_str();
+     let to_agent = h.to_agent.map(AgentKind::as_str);
+-    if from_session.is_some() && !manual {
+-        expire_same_cwd_auto_handoffs(conn, h, cwd.as_deref(), None, now)?;
+-    }
+     // Insert + audit atomically. Handoffs are keyed by agent/session, not a DB
+     // user, so the audit author is NULL — the row records the lifecycle event
+     // (op + workspace/project + time), not an operator identity.
+@@ -6756,6 +6778,9 @@ fn insert_handoff_row(
+             manual,
+         ],
+     )?;
++    if from_session.is_some() && !manual {
++        expire_same_cwd_auto_handoffs(conn, h, cwd.as_deref(), &id, now)?;
++    }
+     audit(
+         conn,
+         "insert_handoff",
+@@ -14011,6 +14036,139 @@ pub(crate) mod tests {
+             .unwrap()
+     }
+ 
++    fn session_with_work(
++        conn: &mut Connection,
++        ws: WorkspaceId,
++        proj: ProjectId,
++        at: i64,
++    ) -> (NewSession, AdmittedSession) {
++        let mut session = hook_session(SessionId::new(), ws, proj, Some("user:alice"));
++        session.occurred_at = Some(at - 1);
++        let mut prompt = hook_observation(&session);
++        prompt.occurred_at = Some(at);
++        let admitted = admit_hook_session_event(
++            conn,
++            &session,
++            &prompt,
++            &OwnerFilter::User("user:alice".into()),
++            None,
++            None,
++            None,
++        )
++        .unwrap();
++        (session, admitted_session(admitted))
++    }
++
++    #[test]
++    fn delayed_session_end_cannot_replace_or_revive_newer_work() {
++        for claimed in [false, true] {
++            let (_tmp, mut conn, ws, proj) = fresh_db();
++            let (old, guard) = session_with_work(&mut conn, ws, proj, 100);
++            let (new, _) = session_with_work(&mut conn, ws, proj, 200);
++            let old_baton = session_baton(ws, proj, Some(old.id), r"C:\Work\Repo", "old");
++            let new_baton = session_baton(ws, proj, Some(new.id), "c:/work/repo/", "new");
++            let checkpoint = checkpoint_session_handoff(&mut conn, &old_baton)
++                .unwrap()
++                .unwrap();
++            let current = end_session_with_handoff(&mut conn, &new.id, None, &new_baton).unwrap();
++            assert_eq!(handoff_state(&conn, &checkpoint), "open", "still live");
++            if claimed {
++                assert!(accept_handoff(&mut conn, &handoff_acceptance(current, ws, proj)).unwrap());
++            }
++            let mut late = session_end_observation(&old);
++            late.occurred_at = Some(300);
++            insert_observation(&mut conn, &late).unwrap();
++            end_admitted_session_with_handoff(&mut conn, &guard, None, &old_baton, Some(300))
++                .unwrap();
++            assert_eq!(session_times(&conn, old.id).1, Some(300));
++            assert_eq!(handoff_state(&conn, &checkpoint), "expired");
++            if claimed {
++                assert_eq!(handoff_state(&conn, &current), "accepted");
++                assert_eq!(open_handoffs(&conn), 0);
++            } else {
++                assert_eq!(handoff_state(&conn, &current), "open");
++                assert_eq!(open_handoff_summaries(&conn), ["new"]);
++            }
++        }
++    }
++
++    #[test]
++    fn automatic_handoff_orders_by_latest_work_not_session_start_or_refresh() {
++        for resumed in [false, true] {
++            let (_tmp, mut conn, ws, proj) = fresh_db();
++            let (old, _) = session_with_work(&mut conn, ws, proj, 100);
++            let (new, _) = session_with_work(&mut conn, ws, proj, 200);
++            let baton = session_baton(ws, proj, Some(old.id), "/repo", "old");
++            let id = checkpoint_session_handoff(&mut conn, &baton)
++                .unwrap()
++                .unwrap();
++            let next = session_baton(ws, proj, Some(new.id), "/repo", "new");
++            end_session_with_handoff(&mut conn, &new.id, None, &next).unwrap();
++            let mut obs = hook_observation(&old);
++            obs.kind = if resumed {
++                ObservationKind::PostToolUse
++            } else {
++                ObservationKind::Notification
++            };
++            obs.occurred_at = Some(300);
++            insert_observation(&mut conn, &obs).unwrap();
++            checkpoint_session_handoff(&mut conn, &baton).unwrap();
++            assert_eq!(
++                open_handoff_summaries(&conn),
++                [if resumed { "old" } else { "new" }]
++            );
++            assert_eq!(
++                handoff_state(&conn, &id),
++                if resumed { "open" } else { "expired" }
++            );
++        }
++    }
++
++    #[test]
++    fn accepted_checkpoint_needs_new_work_for_another_handoff() {
++        for resumed in [false, true] {
++            let (_tmp, mut conn, ws, proj) = fresh_db();
++            let (session, _) = session_with_work(&mut conn, ws, proj, 100);
++            let baton = session_baton(ws, proj, Some(session.id), "/repo", "work");
++            let claimed = checkpoint_session_handoff(&mut conn, &baton)
++                .unwrap()
++                .unwrap();
++            conn.execute("UPDATE handoffs SET created_at = 150", [])
++                .unwrap();
++            assert!(accept_handoff(&mut conn, &handoff_acceptance(claimed, ws, proj)).unwrap());
++            if resumed {
++                let mut next = hook_observation(&session);
++                next.occurred_at = Some(200);
++                insert_observation(&mut conn, &next).unwrap();
++            }
++            end_session_with_handoff(&mut conn, &session.id, None, &baton).unwrap();
++            assert_eq!(handoff_state(&conn, &claimed), "accepted");
++            assert_eq!(open_handoffs(&conn), i64::from(resumed));
++        }
++    }
++
++    #[test]
++    fn failed_handoff_supersession_rolls_back_both_end_and_insert() {
++        let (_tmp, mut conn, ws, proj) = fresh_db();
++        let (older, _) = session_with_work(&mut conn, ws, proj, 100);
++        let (newer, _) = session_with_work(&mut conn, ws, proj, 200);
++        let old = session_baton(ws, proj, Some(older.id), "/repo", "old");
++        let new = session_baton(ws, proj, Some(newer.id), "/repo", "new");
++        end_session_with_handoff(&mut conn, &older.id, None, &old).unwrap();
++        conn.execute_batch(
++            "CREATE TEMP TRIGGER fail_supersession BEFORE UPDATE OF state ON handoffs \
++             WHEN NEW.state = 'expired' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
++        )
++        .unwrap();
++        assert!(end_session_with_handoff(&mut conn, &newer.id, None, &new).is_err());
++        assert_eq!(session_times(&conn, newer.id).1, None);
++        assert_eq!(open_handoff_summaries(&conn), ["old"]);
++        conn.execute_batch("DROP TRIGGER fail_supersession")
++            .unwrap();
++        end_session_with_handoff(&mut conn, &newer.id, None, &new).unwrap();
++        assert_eq!(open_handoff_summaries(&conn), ["new"]);
++    }
++
+     // #2012: a session that wrapped up with `memory_handoff_begin` ends
+     // without a template baton beside it, and its turn checkpoints write none
+     // while that explicit handoff is open. A session with no explicit handoff

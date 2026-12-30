@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "项目记忆 · 网页交接",
+  "version": "1.1.2",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApkMX/9kAkVitpSvWEcl7B2bn2Ai2e3klF8PsDb4daG1SnSQrK1y3n3lVzoSSgtoU/7LWdF0IHTce0oVDNokUqmNtlqhcfMRZrUgIiMwUtVHf4mSUqtW/rcpr+bkRMTQnd8tMFivTmZpzQ7Zqswe+0NIAQMWokxqbRoZlZVtaL0sYdWXr6b4QVJ7QSPCLSEY9v8JjMEoXSNUjklRFnpIPoCx5gpTkrIAcNGAJDtlhbSj2hYQ9ehj9EvYs113Be4G/Nedd22etpWlCLCkZRI2fDEGYERkymFbUfB2pAdxatxmqUkNZmCVY+BdQJhqLdetwO/KUjIwvZdTNGR2GTrfLswIDAQAB",
+  "description": "在选定的 ChatGPT 或 Gemini 对话中读取本机项目交接，并按需双写可见的问答。",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "action": {"default_popup": "popup.html", "default_title": "项目记忆"},
+  "background": {"service_worker": "worker.js"}
+}

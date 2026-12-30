@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>项目记忆</title>
+<style>
+*{box-sizing:border-box}body{width:355px;padding:16px;background:#fafaf8;color:#172b29;font:14px/1.55 "Microsoft YaHei",sans-serif;margin:0}
+header,section{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+header{justify-content:space-between}h1{font-size:19px;margin:0}
+select,button,textarea{font:inherit;border-radius:8px;border:1px solid #b8c9c6;padding:8px;background:white;color:#172b29;min-width:0}
+button{cursor:pointer}button.hot{background:#075d50;border-color:#075d50;color:white}
+button:disabled{opacity:.47;cursor:default}select,textarea{width:100%}textarea{min-height:122px;resize:vertical;font-size:13px;line-height:1.55}
+small{display:block;color:#47605c;font-size:12px;margin-top:8px}#state,#result{overflow-wrap:anywhere;font-size:13px}
+#state{color:#075d50;font-weight:600}#result{color:#8b4119;}section>*{flex:1}section{margin-top:8px}
+</style>
+<header><h1>项目记忆</h1><span id="state">检查当前页…</span></header>
+<label>本机项目<select id="projects" disabled><option value="">选择项目</option></select></label>
+<section><button id="read" disabled>读取交接</button><button id="copy" disabled>复制交接</button></section>
+<textarea id="text" aria-label="本地交接预览" readonly placeholder="交接仅在此显示。核对后自行粘贴到网页。"></textarea>
+<section><button class="hot" id="start" disabled>本次对话开启双写</button><button id="stop" disabled>停止双写</button></section>
+<button id="save" disabled>补存当前最后一轮问答</button>
+<p role="status" id="result"></p>
+<small>仅保存开启后本对话的新问答。补存只处理最后一轮。切换对话或刷新即停。问题限 32,000 字符，回答限 64,000 字符。本地服务仍可能使用云端模型，请勿保存敏感信息。</small>
+<script src="popup.js"></script>
+</html>

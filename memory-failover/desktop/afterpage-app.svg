@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="续页 · Afterpage">
+<title>续页 · Afterpage</title>
+<defs>
+ <linearGradient id="ap-ink" x1="0.17" y1="0" x2="0.82" y2="1">
+  <stop stop-color="#927CEA"/><stop offset=".56" stop-color="#6752C7"/><stop offset="1" stop-color="#49379C"/>
+ </linearGradient>
+ <linearGradient id="ap-edge" x2="0" y2="1"><stop stop-color="#B9A6F5"/><stop offset=".26" stop-color="#816BDA"/><stop offset="1" stop-color="#3C3185"/></linearGradient>
+</defs>
+<rect width="256" height="256" rx="64" fill="url(#ap-edge)"/>
+<rect x="2" y="2" width="252" height="252" rx="62" fill="url(#ap-ink)"/>
+<path fill="#FFFFFF" d="M70 40H102V127L128 101L154 127V40H186A32 32 0 0 1 218 72V147A32 32 0 0 1 186 179H128L77 217V179H70A32 32 0 0 1 38 147V72A32 32 0 0 1 70 40Z"/>
+</svg>
