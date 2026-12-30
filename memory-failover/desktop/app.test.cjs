@@ -332,3 +332,28 @@ test('a late status read cannot repaint a new task, page, project, modal or vaul
     assert.ok(result,change);
   }
 });
+
+test('local notes and project names render as text, not markup',async()=>{
+ const html=await unit("return localProjectList([{name:'<img onerror=1>',count:8}],'<img onerror=1>')+localCards([{text:'<svg onload=1>&\\n\"x\"',at:1000}])");
+ assert.match(html,/aria-current="page"/);
+ assert.ok(html.includes('&lt;img onerror=1&gt;')&&html.includes('&lt;svg onload=1&gt;&amp;\n&quot;x&quot;'));
+ assert.doesNotMatch(html,/<img|<svg onload/);
+});
+test('local writes use stable string IDs and version checks, and edits cannot switch projects',async()=>{
+ const changes=await unit("const rows=[];rpc=(a,r)=>rows.push([a,r]);localBank='first';const old={id:'0'.repeat(32),at:1712345678912};localWrite(null,'new','A');localWrite(old,'other','B');localWrite(old,'other','',true);return JSON.stringify(rows)");
+ assert.deepEqual(JSON.parse(changes),[
+  ['local-save',{bank:'new',id:'',query:'',text:'A'}],
+  ['local-save',{bank:'first',id:'0'.repeat(32),query:'1712345678912',text:'B'}],
+  ['local-delete',{bank:'first',id:'0'.repeat(32),query:'1712345678912',confirm:true}]
+ ]);
+});
+test('missing, incomplete and failed bridge detection all open local notes without querying the bridge',async()=>{
+ for(const reply of ["return {bridge:'missing'}","return {bridge:'incomplete'}","throw Error('offline')"]){
+  const actions=await unit("const calls=[];rpc=async a=>{calls.push(a);"+reply+"};localView=()=>calls.push('local');await chooseMode();return calls.join(',')");
+  assert.equal(actions,'mode,local');
+ }
+});
+test('a late local response cannot repaint another project or replace a new search',async()=>{
+ const result=await unit("const nodes={};document.getElementById=id=>nodes[id]??={dataset:{}};view='local';let done;rpc=()=>new Promise(r=>done=r);const pending=loadLocal();localRequest++;nodes['local-results'].innerHTML='new';done({projects:[],items:[],total:0,more:false});await pending;return nodes['local-results'].innerHTML");
+ assert.equal(result,'new');
+});

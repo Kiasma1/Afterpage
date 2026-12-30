@@ -12,6 +12,16 @@
 
 ![续页的鸢尾紫桌面图标和四种托盘状态](Afterpage-Iris.png)
 
+## 下载 Windows 安装包
+
+**[下载续页 0.1.6 · Windows x64 安装包](https://github.com/Kiasma1/Afterpage/releases/download/v0.1.6/Afterpage-0.1.6-Windows-x64-Setup.exe)**　[发布说明及 SHA-256](https://github.com/Kiasma1/Afterpage/releases/tag/v0.1.6)
+
+适用于 Windows 10 / 11 x64。运行安装程序，完成后从桌面或开始菜单打开「续页 Afterpage」。安装器按当前用户安装，若设备缺少 WebView2，首次安装需要联网。此版本的安装包未签名。
+
+**想立即记录内容**　点击「新建记忆」，直接保存到收件箱，或在所属项目中输入新名称。按 Ctrl + K 搜索当前项目。单机使用无需额外安装模型、Node.js 或 Python。记录存放在 `%LOCALAPPDATA%\Afterpage\local.sqlite3`，未单独加密，卸载时保留。
+
+**已有双库**　检测到兼容的本机桥接时会尝试读取已登记项目。自动双写、原生托盘和跨客户端接续需要独立的 ai-memory、Hindsight 及桥接配置。安装包不会修改客户端 Hook、安装数据库或把本地记忆自动同步到双库。
+
 ## 它怎样工作
 
 - **项目记忆**　按项目隔离内容，搜索主库或备用库，打开命中的会话并查看上下文。
@@ -21,7 +31,7 @@
 
 ## 从源码开始
 
-这是源码发布。可以先运行测试和构建桌面端。实际读取记忆还需要配置两套本机服务、桥接目录和项目映射。仓库不含个人记忆、配置原件、凭据、已登录的浏览器数据或数据库备份。
+希望参与开发或自行构建时，可以先运行以下测试。访问双库还需要配置两套本机服务、桥接目录和项目映射。仓库不含个人记忆、配置原件、凭据、已登录的浏览器数据或数据库备份。
 
 建议使用 Windows x64、Node.js 24、支持 Rust 2024 edition 的 MSVC 工具链、Visual Studio C++ Build Tools 和 Windows SDK。界面运行需要 Microsoft Edge WebView2 Runtime。
 
@@ -38,6 +48,16 @@ cargo build --release --locked
 ```
 
 默认输出为 `memory-failover\desktop\target\release\MemoryDesk.exe`。更改过 `CARGO_TARGET_DIR` 时请在指定目录下查找。程序沿用原文件名，以兼容已有快捷方式和缓存路径。
+
+### 生成安装程序
+
+在上述 desktop 目录，用 PowerShell 7、NSIS 3.13 及 [Microsoft WebView2 Evergreen Bootstrapper](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 生成安装包和校验文件。将示例路径替换为实际文件路径。
+
+```powershell
+.\build-windows.ps1 -MakeNSIS 'C:\NSIS\makensis.exe' -WebView2Bootstrapper 'C:\Downloads\MicrosoftEdgeWebview2Setup.exe'
+```
+
+安装程序仅打包应用程序、许可证、第三方声明和品牌手册，另外内置 WebView2 官方在线引导程序。发布前请解包检查文件清单、版本、个人路径和依赖项。
 
 ## 目录
 

@@ -79,7 +79,7 @@ function noProject(reason){
  $('title').textContent='选择项目';$('subtitle').textContent='仅显示本机已登记的项目';
  $('subtitle').title='';$('health').textContent='尚未选择项目';
  $('project').textContent='重新选择项目';$('project').title='';
- $('nav').innerHTML='<button data-nav="vault">'+icon('vault')+'备份与恢复</button><button data-nav="service">'+icon('service')+'服务与托盘</button>';
+ $('nav').innerHTML='<button data-nav="vault">'+icon('vault')+'备份与恢复</button><button data-nav="service">'+icon('service')+'服务与托盘</button>'+localEntry();
  $('actions').innerHTML=btn('refresh','刷新项目列表','refresh');
  $('page').innerHTML=empty('请重新选择项目',reason)+btn('choose','选择项目','folder','text');
 }
@@ -129,7 +129,7 @@ function go(to,refresh=false){
  if(!globalView(to)&&!project)return;
  if(to==='service'&&view===to&&!refresh&&service)return loadService(true);
  view=to;viewId++;detailId++;loading=false;
- $('nav').innerHTML=Object.entries(views).filter(([k])=>project||globalView(k)).map(([k,v])=>(k==='issues'?'<div class="rule"></div>':'')+'<button data-nav="'+k+'" '+(k===to?'class="active" aria-current="page"':'')+'>'+icon(v[0],19)+v[1]+'</button>').join('');
+ $('nav').innerHTML=Object.entries(views).filter(([k])=>project||globalView(k)).map(([k,v])=>(k==='issues'?'<div class="rule"></div>':'')+'<button data-nav="'+k+'" '+(k===to?'class="active" aria-current="page"':'')+'>'+icon(v[0],19)+v[1]+'</button>').join('')+localEntry();
  $('title').textContent=views[to][1];
  $('subtitle').textContent=to==='vault'?'本机全部项目 · 每个数据库独立备份':to==='service'?'本机 ai-memory · 操作影响所有项目':project.root;
  $('subtitle').title=$('subtitle').textContent;
@@ -473,9 +473,142 @@ async function runTray(id){
   }
  }
 }
+// Local notes live in their own SQLite database. Never send note text to either bridge.
+const localEntry=()=>'<div class="rule"></div><button id="local-entry">'+icon('book',19)+'本地记忆</button>';
+const inbox='收件箱';
+let localBank=inbox,localNames=[],localRows=[],localQuery='',localOffset=0,localTimer,localRequest=0,localBridge='missing';
+function localProjectList(rows,selected){
+ return rows.map((p,i)=>'<button data-local-project="'+i+'" title="'+esc(p.name)+'"'+(selected===p.name?' class="active" aria-current="page"':'')+'>'+icon(p.name===inbox?'book':'folder',17)+'<span class="trunc">'+esc(p.name)+'</span><small>'+esc(p.count)+'</small></button>').join('');
+}
+function localCards(rows){
+ return rows.map((r,i)=>'<article class="panel local-note"><div class="line between"><time>'+date(r.at,true)+'</time><div class="line"><button class="text" data-local-edit="'+i+'">编辑</button><button class="text bad" data-local-remove="'+i+'">删除</button></div></div><p>'+esc(r.text)+'</p></article>').join('');
+}
+function localContext(){
+ $('health').innerHTML='<small id="local-status" role="status">'+(localBridge==='ready'?'本地内容独立保存':localBridge==='missing'?'尚未配置双库桥接':'双库桥接需要检查')+'</small><button class="text" id="local-guide">如何接入双库</button><button class="btn" id="local-retry">'+icon('refresh',15)+(localBridge==='ready'?'返回双库':'重新检测双库')+'</button>';
+}
+function showLocalGuide(){
+ const box=$('modal');
+ box.innerHTML='<h2>连接 ai-memory 和 Hindsight</h2><p>本地记忆保存在当前 Windows 用户的电脑上，不会自动写入其他数据库。</p><p>如果你已单独安装 ai-memory、Hindsight 和 Node.js，请按项目维护指南配置双库桥接并登记项目。确认两项服务可用，再点击「重新检测双库」。</p><p class="muted">本地文件　%LOCALAPPDATA%\\Afterpage\\local.sqlite3</p><div class="line">'+btn('close','知道了','','btn primary')+'</div>';
+ box.showModal();
+}
+function localView(){
+ epoch++;viewId++;detailId++;registryId++;overviewId++;
+ clearTimeout(serviceTimer);project=undefined;view='local';loading=false;
+ $('project').hidden=true;
+ document.querySelector('aside .caption').textContent='本地项目';
+ $('nav').innerHTML='';localContext();
+ $('actions').innerHTML='<button class="btn primary" id="local-add">'+icon('plus',17)+'新建记忆</button>';
+ $('page').innerHTML='<div id="local-view"><div class="local-tools"><label class="search">'+icon('search')+'<input type="search" maxlength="160" aria-label="搜索当前本地项目" placeholder="搜索当前项目　Ctrl + K" id="local-search" autocomplete="off"></label><button class="btn" id="local-refresh">'+icon('refresh',16)+'刷新</button></div><div id="local-results"></div></div>';
+ const search=$('local-search');
+ search.value=localQuery;
+ search.oninput=()=>{
+  clearTimeout(localTimer);localRequest++;
+  localQuery=search.value;localOffset=0;
+  localTimer=setTimeout(loadLocal,180);
+ };
+ search.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'){e.preventDefault();loadLocal()}};
+ return loadLocal();
+}
+async function loadLocal(){
+ clearTimeout(localTimer);
+ if(view!=='local')return;
+ const request=++localRequest,latest=()=>view==='local'&&request===localRequest;
+ const pane=$('local-view'),results=$('local-results');
+ pane.dataset.ready='false';
+ localRows=[];
+ $('title').textContent=localBank;$('title').title=localBank;
+ $('subtitle').textContent='本地记忆 · 仅保存在这台电脑上';$('subtitle').title='';
+ results.innerHTML=spin();$('page').scrollTop=0;
+ try{
+  const data=await rpc('local-list',{bank:localBank,query:localQuery.trim(),offset:localOffset});
+  if(!latest())return;
+  if(!data.items.length&&localOffset){localOffset=0;return loadLocal()}
+  localNames=data.projects;
+  localRows=data.items;
+  $('nav').innerHTML=localProjectList(localNames,localBank);
+  const count=localQuery.trim()?'找到 '+data.total+' 条记忆':'共 '+data.total+' 条记忆';
+  $('subtitle').textContent='本地记忆 · '+count+' · 仅保存在这台电脑上';
+  if(localRows.length){
+   const paging=(data.more||localOffset)?'<div class="line between local-paging"><button id="local-prev" class="btn" '+(!localOffset?'disabled':'')+'>上一页</button><small>'+(localOffset+1)+' – '+(localOffset+localRows.length)+' / '+data.total+'</small><button id="local-next" class="btn" '+(!data.more?'disabled':'')+'>下一页</button></div>':'';
+   results.innerHTML=localCards(localRows)+paging;
+  }else{
+   results.innerHTML=localQuery.trim()?empty('没有匹配的记忆','换个关键词，或清空搜索框。'):'<div class="panel empty local-welcome"><span class="tile">'+icon('book',23)+'</span><h2>写下第一条记忆</h2><span>记录一个想法、一项决定，或下次要接着做的事。<br>保存时填写新项目名，就能把记忆分开整理。</span><button class="btn" id="local-first">'+icon('plus',15)+'开始记录</button></div>';
+  }
+  pane.dataset.ready='true';
+ }catch(e){
+  if(latest())results.innerHTML=empty('本地记忆读取失败',e.message)+'<button class="btn" id="local-reload">重新读取</button>';
+ }
+}
+function localWrite(row,bank,text,remove){
+ if(remove)return rpc('local-delete',{bank:localBank,id:row.id,query:String(row.at),confirm:true});
+ return rpc('local-save',{bank:row?localBank:bank,id:row?.id||'',query:row?String(row.at):'',text});
+}
+function localEditor(row=null,remove=false){
+ const box=$('modal'),title=remove?'删除这条记忆？':row?'编辑记忆':'新建记忆';
+ const input='<label>所属项目<input required maxlength="48" id="local-project-name" list="local-choices" value="'+esc(localBank)+'" autocomplete="off" '+(row?'readonly':'')+'></label>'+
+  (row?'':'<datalist id="local-choices">'+localNames.map(p=>'<option value="'+esc(p.name)+'"></option>').join('')+'</datalist><small>可直接输入新的项目名，也可以选择已有项目。</small>')+
+  '<label>记忆内容<textarea required maxlength="16000" id="local-text" rows="7" placeholder="这次想记住什么？"></textarea></label>';
+ box.innerHTML='<form id="local-form"><h2>'+title+'</h2>'+(remove?'<p>将从「'+esc(localBank)+'」永久删除这条本地记忆。此操作无法撤销。</p><p class="local-sample">'+esc(row.text.slice(0,110))+'</p>':input)+'<div role="alert" class="bad" id="local-error"></div><div class="line"><button type="button" class="btn" data-act="close">取消</button><button class="btn primary" type="submit" id="local-save">'+(remove?'确认删除':'保存')+'</button></div></form>';
+ const form=$('local-form'),save=$('local-save'),area=$('local-text'),field=$('local-project-name');
+ if(area)area.value=row?.text||'';
+ let busy=false;
+ const onCancel=e=>{if(busy)e.preventDefault()};
+ box.addEventListener('cancel',onCancel);
+ box.addEventListener('close',()=>{box.removeEventListener('cancel',onCancel);form.remove()},{once:true});
+ form.onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  const bank=remove?localBank:field.value.trim(),text=area?.value;
+  if(!remove&&(!bank||!text.trim())){$('local-error').textContent='请填写项目名和记忆内容。';return}
+  busy=true;form.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=true);
+  try{
+   await localWrite(row,bank,text,remove);
+  }catch(err){
+   busy=false;form.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=false);
+   $('local-error').textContent=err.message;return;
+  }
+  box.close();
+  if(!remove){localBank=bank;localOffset=0;localQuery='';$('local-search').value=''}
+  else if(localNames.some(p=>p.name===localBank&&p.count===1)){localBank=inbox;localQuery='';$('local-search').value='';localOffset=0}
+  toast(remove?'已删除本地记忆':'已保存到「'+localBank+'」');
+  await loadLocal();
+ };
+ box.showModal();
+ (area||form.querySelector('[data-act="close"]')).focus();
+}
+async function chooseMode(){
+ const retry=view==='local',key=epoch;
+ if(retry)$('local-retry').disabled=true;
+ try{localBridge=(await rpc('mode')).bridge}catch{localBridge='incomplete'}
+ if(epoch!==key)return;
+ if(localBridge!=='ready'){
+  if(retry){localContext();toast('尚未连接双库，请检查本机桥接配置。');return}
+  return localView();
+ }
+ clearTimeout(localTimer);localRequest++;
+ $('project').hidden=false;
+ document.querySelector('aside .caption').textContent='当前项目';
+ $('title').title='';$('health').textContent='正在读取项目…';
+ $('nav').innerHTML=localEntry();$('actions').innerHTML='';$('page').innerHTML=spin();
+ view='home';
+ return refreshProjects(false,true);
+}
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||el.disabled)return;
  const d=el.dataset;
+ if(el.id==='local-entry')return localView();
+ if(el.id==='local-guide')return showLocalGuide();
+ if(el.id==='local-retry')return chooseMode();
+ if(el.id==='local-first'||el.id==='local-add')return localEditor();
+ if(el.id==='local-refresh'||el.id==='local-reload')return loadLocal();
+ if(el.id==='local-next'||el.id==='local-prev'){
+  localOffset=Math.max(0,localOffset+(el.id==='local-next'?localRows.length:-28));return loadLocal();
+ }
+ if(d.localProject!=null){
+  localBank=localNames[Number(d.localProject)].name;localOffset=0;localQuery='';$('local-search').value='';return loadLocal();
+ }
+ if(d.localEdit!=null||d.localRemove!=null){
+  const row=localRows[Number(d.localEdit??d.localRemove)];if(row)return localEditor(row,d.localRemove!=null);return;
+ }
  if(d.tray)return confirmTray(d.tray);
  if(d.nav){if(d.nav==='issues'){logs='faults';logFilter=''}if(d.nav!==view||d.nav==='issues')go(d.nav);return}
  if(d.project!=null){$('modal').close();selectProject(projects[Number(d.project)]);return}
@@ -512,9 +645,9 @@ document.addEventListener('click',async e=>{
   case 'create':confirmVault('create');break;
  }
 });
-function find(){if(!project)return;if(view!=='browse')go('browse');$('keyword').focus();$('keyword').select()}
+function find(){if(view==='local'){$('local-search').focus();$('local-search').select();return}if(!project)return;if(view!=='browse')go('browse');$('keyword').focus();$('keyword').select()}
 $('project').onclick=()=>refreshProjects(true);
 document.addEventListener('keydown',e=>{if($('modal').open)return;if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();find()}});
 window.addEventListener('error',()=>toast('界面显示异常，请刷新当前页面'));
 setInterval(()=>{if(project&&!document.hidden&&!$('modal').open&&view==='home'&&!vaultBusy)syncStats()},60000);
-refreshProjects(false,true);
+chooseMode();

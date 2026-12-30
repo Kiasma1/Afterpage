@@ -35,6 +35,7 @@ use windows_sys::{
 };
 use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtWindows};
 mod hbank;
+mod local;
 mod monitor;
 mod records;
 mod tray;
@@ -71,6 +72,7 @@ struct Request {
     root: String,
     id: String,
     query: String,
+    text: String,
     offset: usize,
     source: String,
     confirm: bool,
@@ -82,6 +84,30 @@ fn home() -> Result<PathBuf> {
 }
 pub fn base() -> Result<PathBuf> {
     Ok(home()?.join(".memory-failover"))
+}
+
+fn local_root() -> Result<PathBuf> {
+    let parent = PathBuf::from(env::var_os("LOCALAPPDATA").context("无法定位本地应用目录")?);
+    ensure!(parent.is_absolute(), "本地应用目录无效");
+    Ok(parent.join("Afterpage"))
+}
+
+// Check for the existing user-managed bridge without executing external tools.
+fn bridge_mode() -> &'static str {
+    let (Ok(dir), Ok(user)) = (base(), home()) else {
+        return "missing";
+    };
+    let required = ["projects.json", "memory.cjs", "windows.cjs", "handoff.cjs"];
+    if !required.iter().any(|file| dir.join(file).exists()) {
+        return "missing";
+    }
+    if required.iter().all(|file| dir.join(file).is_file())
+        && user.join(".local/bin/node.exe").is_file()
+    {
+        "ready"
+    } else {
+        "incomplete"
+    }
 }
 
 fn bridge(bank: &str) -> Result<Value> {
@@ -137,6 +163,8 @@ fn primary(p: &Project, r: &Request, n: usize, session: bool) -> Result<Vec<Reco
 const PAGE: usize = 28;
 fn dispatch(r: &Request) -> Result<Value> {
     match r.action.as_str() {
+        "mode" => return Ok(json!({"bridge":bridge_mode()})),
+        "local-list" | "local-save" | "local-delete" => return local::dispatch(r),
         "projects" => return bridge(""),
         "tray-status" => {
             let mut value = tray::status()?;
@@ -324,6 +352,8 @@ const MEASURE: &str = r#"(() => {
     brand:named('.brand strong','续页') && named('.brand small','Afterpage'),
     logo:!!logo && shown(logo) && logo.clientWidth === 39 && logo.clientHeight === 39 &&
       !!logo.querySelector('path') && logo.getBBox().width > 0,
+    local:!!document.querySelector('#local-view[data-ready="true"]') &&
+      count('#local-add') === 1 && count('#local-search') === 1,
     navigation:count('#nav button[data-nav]'),cards:count('.cards .card'),
     days:document.querySelectorAll('.chart .chartcol').length,
     overview:!!document.querySelector('#nav [data-nav="home"][aria-current="page"]'),
@@ -332,11 +362,12 @@ const MEASURE: &str = r#"(() => {
 })()"#;
 
 fn rendered(m: &Value) -> bool {
-    m["navigation"] == 6
+    let dashboard = m["navigation"] == 6
         && m["cards"] == 3
         && m["days"] == 7
         && m["overview"] == true
-        && m["service"] == true
+        && m["service"] == true;
+    (dashboard || m["local"] == true)
         && m["script"] == true
         && m["title"] == true
         && m["brand"] == true
@@ -374,7 +405,7 @@ fn app(check_ui: bool) -> Result<()> {
     let lock = Arc::new(AtomicBool::new(false));
     let locked = lock.clone();
     let html = page();
-    let mut context = wry::WebContext::new(Some(base()?.join("cache/MemoryDesk")));
+    let mut context = wry::WebContext::new(Some(local_root()?.join("cache/MemoryDesk")));
     let web = WebViewBuilder::new_with_web_context(&mut context)
         // The hidden self-test keeps its normal webview inside an invisible parent.
         .with_visible(check_ui)
@@ -391,13 +422,21 @@ fn app(check_ui: bool) -> Result<()> {
                 let _ = proxy.send_event(UiEvent::PageReady);
                 return;
             }
-            if message.body().len() > 4096 {
+            if message.body().len() > 112 * 1024 {
                 return;
             }
             let Ok(r) = serde_json::from_str::<Request>(message.body()) else {
                 return;
             };
-            if check_ui && !matches!(r.action.as_str(), "projects" | "overview") {
+            if message.body().len() > 4096 && r.action != "local-save" {
+                return;
+            }
+            if check_ui
+                && !matches!(
+                    r.action.as_str(),
+                    "mode" | "projects" | "overview" | "local-list"
+                )
+            {
                 return;
             }
             // The first request means the embedded UI has started, even if the
@@ -420,7 +459,7 @@ fn app(check_ui: bool) -> Result<()> {
             }
             let heavy = matches!(
                 r.action.as_str(),
-                "create" | "verify" | "restore" | "tray-command"
+                "create" | "verify" | "restore" | "tray-command" | "local-save" | "local-delete"
             );
             if heavy && lock.swap(true, Ordering::SeqCst) {
                 busy();
@@ -532,6 +571,20 @@ fn app(check_ui: bool) -> Result<()> {
 // Non-interactive package check. Use the same requests as the two landing
 // pages, with no webview, account data, memory text or mutating commands.
 fn package_check() -> Result<Value> {
+    let mode = bridge_mode();
+    if mode != "ready" {
+        let result = dispatch(&Request {
+            action: "local-list".into(),
+            ..Default::default()
+        })?;
+        let count = result["projects"]
+            .as_array()
+            .context("无法读取本地项目")?
+            .len();
+        return Ok(
+            json!({"version":env!("CARGO_PKG_VERSION"),"mode":"local","bridge":mode,"projects":count}),
+        );
+    }
     let data = dispatch(&Request {
         action: "projects".into(),
         ..Default::default()
@@ -576,7 +629,9 @@ fn main() {
         match package_check() {
             Ok(info) => {
                 println!("{info}");
-                if info["primary"] != "healthy" || info["hindsight"] != true {
+                if info["mode"] != "local"
+                    && (info["primary"] != "healthy" || info["hindsight"] != true)
+                {
                     std::process::exit(2)
                 }
             }
@@ -635,6 +690,14 @@ mod tests {
         ] {
             assert!(!allow(uri.into()));
         }
+    }
+    #[test]
+    fn local_window_needs_ready_controls_and_brand() {
+        let mut m =
+            json!({"script":true,"title":true,"brand":true,"logo":true,"iris":true,"local":true});
+        assert!(rendered(&m));
+        m["local"] = json!(false);
+        assert!(!rendered(&m));
     }
     #[test]
     fn blank_and_partial_views_do_not_pass_startup_check() {
