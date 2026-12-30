@@ -1,11 +1,9 @@
-﻿; Afterpage per-user installer. Compile with the three absolute paths below.
-; makensis /DAPP_EXE=... /DWEBVIEW=... /DOUTFILE=... setup.nsi
+﻿; Afterpage Dual per-user installer. See build-windows.ps1.
 ; Only the invoking account is touched. Never read the bridge or any user data.
 Unicode true
 ManifestSupportedOS all
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
-SetCompressorDictSize 16
+SetCompressor /SOLID zlib
 SetDatablockOptimize on
 CRCCheck force
 ShowInstDetails nevershow
@@ -16,17 +14,17 @@ ShowUninstDetails nevershow
 !include "WinVer.nsh"
 !include "x64.nsh"
 
-!define APP "续页 Afterpage"
-!define VER "0.1.6"
-!define OWNER "Kiasma1.Afterpage.0.1.6.x64"
+!define APP "续页 Afterpage 双库版"
+!define VER "0.2.0"
+!define OWNER "Kiasma1.Afterpage.0.2.0.x64"
 !define EDGE "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\Kiasma1.Afterpage"
+!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\Kiasma1.AfterpageDual"
 !define EXE "MemoryDesk.exe"
 Name "${APP}"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\Afterpage"
+InstallDir "$LOCALAPPDATA\Programs\AfterpageDual"
 BrandingText "Afterpage ${VER}"
-VIProductVersion "0.1.6.0"
+VIProductVersion "0.2.0.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} 安装程序"
 VIAddVersionKey "LegalCopyright" "Copyright © 2026 Kiasma1"
@@ -35,9 +33,12 @@ VIAddVersionKey "ProductVersion" "${VER}"
 !define MUI_ICON "afterpage.ico"
 !define MUI_UNICON "afterpage.ico"
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "安装完成"
+!define MUI_WELCOMEPAGE_TITLE "安装续页 · 双库版"
+!define MUI_WELCOMEPAGE_TEXT "点击安装即同意以下操作。$\r$\n$\r$\n为当前用户安装续页、ai-memory，并在后台联网准备 Hindsight（约 337 MB，请预留 2 GB）。服务随登录启动。$\r$\n$\r$\n自动为已有的 Codex、Antigravity 和 Gemini CLI 添加用户级 Hook。按项目保存今后的任务及最终回复摘录，供本机其他已接入的客户端接续。记录未单独加密，可在续页暂停。$\r$\n$\r$\n保留已有独立桥接。客户端的授权需要本人确认。"
+!insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "续页已安装"
-!define MUI_FINISHPAGE_TEXT "你可以从桌面或开始菜单打开续页。"
+!define MUI_FINISHPAGE_TEXT "打开续页查看双库初始化进度。完成后重启 AI 客户端，在 Codex 的 /hooks 中审核续页的两条命令。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "打开续页"
 !insertmacro MUI_PAGE_FINISH
@@ -50,6 +51,7 @@ Var Sandbox
 Var RegPath
 Var DesktopLink
 Var StartLink
+Var AutoLink
 Var FilePath
 Var Digest
 Var Mode
@@ -98,20 +100,27 @@ Function .onInit
     StrCmp $2 "$RealParent" 0 invalid
     IfFileExists "$RealParent\*.*" +2
     Goto invalid
-    StrCpy $RegPath "Software\AfterpageInstallerTest-016"
+    StrCpy $RegPath "Software\AfterpageInstallerTest-020"
     StrCpy $DesktopLink "$RealParent\AfterpageSandbox-Desktop.lnk"
     StrCpy $StartLink "$RealParent\AfterpageSandbox-Start.lnk"
+    StrCpy $AutoLink "$RealParent\AfterpageSandbox-Login.lnk"
     Goto validate
 production:
     StrCpy $RealParent "$LOCALAPPDATA\Programs"
     !if "${prefix}" == "un."
-        StrCmp $INSTDIR "$RealParent\Afterpage" 0 invalid
+        StrCmp $INSTDIR "$RealParent\AfterpageDual" 0 invalid
     !endif
-    StrCpy $INSTDIR "$RealParent\Afterpage"
+    StrCpy $INSTDIR "$RealParent\AfterpageDual"
     StrCpy $RegPath "${ARP}"
     StrCpy $DesktopLink "$DESKTOP\${APP}.lnk"
     StrCpy $StartLink "$SMPROGRAMS\${APP}.lnk"
+    StrCpy $AutoLink "$SMSTARTUP\${APP}.lnk"
 validate:
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\engine")i.r0'
+    ${If} $0 != -1
+        IntOp $0 $0 & 0x410
+        StrCmp $0 16 0 invalid
+    ${EndIf}
     StrLen $0 $INSTDIR
     IntCmp $0 215 invalid +1 invalid
     ; Reject reparse points instead of following a substituted application directory.
@@ -139,7 +148,7 @@ Function ${prefix}Fingerprint
     FileSeek $0 0 END $1
     FileSeek $0 0 SET
     IntCmp $1 0 close close +1
-    IntCmp $1 67108864 +1 +1 close
+    IntCmp $1 268435456 +1 +1 close
     System::Alloc $1
     Pop $2
     StrCmp $2 0 close
@@ -181,6 +190,21 @@ FunctionEnd
 !insertmacro Common "un."
 
 !macro Each macroName
+    !insertmacro ${macroName} "Engine0" "$INSTDIR\engine\node.exe"
+    !insertmacro ${macroName} "Engine1" "$INSTDIR\engine\Node-LICENSE.txt"
+    !insertmacro ${macroName} "Engine2" "$INSTDIR\engine\aim-ai-memory.exe"
+    !insertmacro ${macroName} "Engine3" "$INSTDIR\engine\aim-LICENSE.txt"
+    !insertmacro ${macroName} "Engine4" "$INSTDIR\engine\client-hooks.cjs"
+    !insertmacro ${macroName} "Engine5" "$INSTDIR\engine\memory.cjs"
+    !insertmacro ${macroName} "Engine6" "$INSTDIR\engine\windows.cjs"
+    !insertmacro ${macroName} "Engine7" "$INSTDIR\engine\handoff.cjs"
+    !insertmacro ${macroName} "Engine8" "$INSTDIR\engine\engine.cjs"
+    !insertmacro ${macroName} "Engine9" "$INSTDIR\engine\dual.cjs"
+    !insertmacro ${macroName} "Engine10" "$INSTDIR\engine\aim-runtime.cjs"
+    !insertmacro ${macroName} "Engine11" "$INSTDIR\engine\hs-runtime.cjs"
+    !insertmacro ${macroName} "Engine12" "$INSTDIR\engine\hs-worker.py"
+    !insertmacro ${macroName} "Engine13" "$INSTDIR\engine\hs-requirements.txt"
+    !insertmacro ${macroName} "Autostart" "$AutoLink"
     !insertmacro ${macroName} "Program" "$INSTDIR\${EXE}"
     !insertmacro ${macroName} "License" "$INSTDIR\LICENSE"
     !insertmacro ${macroName} "Notices" "$INSTDIR\THIRD_PARTY_NOTICES.md"
@@ -269,6 +293,7 @@ Function ${prefix}Remove
     IfErrors fail
     DeleteRegKey HKCU "$RegPath"
     IfErrors fail
+    RMDir "$INSTDIR\engine"
     RMDir "$INSTDIR"
     ClearErrors
     Return
@@ -297,6 +322,15 @@ Function WebView
 FunctionEnd
 
 Section "续页"
+    ; Silent deployment requires explicit consent for the per-user hooks.
+    IfSilent 0 consent
+    StrCmp $Sandbox 1 consent
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/ENABLEDUAL" $1
+    IfErrors 0 consent
+    !insertmacro Die 13 "静默安装需要明确同意双库与客户端接入。"
+consent:
     ; A complete, unmodified installation of this version is already valid.
     ; Only a journal from a partial installation can be recovered here.
     ClearErrors
@@ -345,6 +379,20 @@ ready:
     File "..\..\LICENSE"
     File "..\..\THIRD_PARTY_NOTICES.md"
     File "..\..\Afterpage-Iris-Identity.pdf"
+    File /oname=node.exe "${NODE_EXE}"
+    File /oname=Node-LICENSE.txt "${NODE_LICENSE}"
+    File /oname=aim-ai-memory.exe "${AIM_EXE}"
+    File /oname=aim-LICENSE.txt "${AIM_LICENSE}"
+    File /oname=client-hooks.cjs "..\client-hooks.cjs"
+    File /oname=memory.cjs "..\memory.cjs"
+    File /oname=windows.cjs "..\windows.cjs"
+    File /oname=handoff.cjs "..\handoff.cjs"
+    File /oname=engine.cjs "..\engine.cjs"
+    File /oname=dual.cjs "..\dual.cjs"
+    File /oname=aim-runtime.cjs "aim-runtime.cjs"
+    File /oname=hs-runtime.cjs "hs-runtime.cjs"
+    File /oname=hs-worker.py "hs-worker.py"
+    File /oname=hs-requirements.txt "hs-requirements.txt"
     WriteUninstaller "$PLUGINSDIR\Uninstall.exe"
     IfErrors unpackError
     ; Prepare recovery information before exposing any of the files.
@@ -355,6 +403,22 @@ ready:
     IfErrors regError
     SetOutPath "$INSTDIR"
     IfErrors failure
+    CreateDirectory "$INSTDIR\engine"
+    IfErrors failure
+    !insertmacro Place "Engine0" "node.exe" "$INSTDIR\engine\node.exe"
+    !insertmacro Place "Engine1" "Node-LICENSE.txt" "$INSTDIR\engine\Node-LICENSE.txt"
+    !insertmacro Place "Engine2" "aim-ai-memory.exe" "$INSTDIR\engine\aim-ai-memory.exe"
+    !insertmacro Place "Engine3" "aim-LICENSE.txt" "$INSTDIR\engine\aim-LICENSE.txt"
+    !insertmacro Place "Engine4" "client-hooks.cjs" "$INSTDIR\engine\client-hooks.cjs"
+    !insertmacro Place "Engine5" "memory.cjs" "$INSTDIR\engine\memory.cjs"
+    !insertmacro Place "Engine6" "windows.cjs" "$INSTDIR\engine\windows.cjs"
+    !insertmacro Place "Engine7" "handoff.cjs" "$INSTDIR\engine\handoff.cjs"
+    !insertmacro Place "Engine8" "engine.cjs" "$INSTDIR\engine\engine.cjs"
+    !insertmacro Place "Engine9" "dual.cjs" "$INSTDIR\engine\dual.cjs"
+    !insertmacro Place "Engine10" "aim-runtime.cjs" "$INSTDIR\engine\aim-runtime.cjs"
+    !insertmacro Place "Engine11" "hs-runtime.cjs" "$INSTDIR\engine\hs-runtime.cjs"
+    !insertmacro Place "Engine12" "hs-worker.py" "$INSTDIR\engine\hs-worker.py"
+    !insertmacro Place "Engine13" "hs-requirements.txt" "$INSTDIR\engine\hs-requirements.txt"
     !insertmacro Place "Program" "MemoryDesk.exe" "$INSTDIR\${EXE}"
     !insertmacro Place "License" "LICENSE" "$INSTDIR\LICENSE"
     !insertmacro Place "Notices" "THIRD_PARTY_NOTICES.md" "$INSTDIR\THIRD_PARTY_NOTICES.md"
@@ -371,10 +435,13 @@ ready:
     CreateShortcut "$PLUGINSDIR\Desktop.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "续页 · Afterpage"
     CreateShortcut "$PLUGINSDIR\Start.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "续页 · Afterpage"
     IfErrors failure
+    CreateShortcut "$PLUGINSDIR\Login.lnk" "$INSTDIR\${EXE}" "--engine" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "登录后启动续页本地双库"
+    IfErrors failure
+    !insertmacro Place "Autostart" "Login.lnk" "$AutoLink"
     !insertmacro Place "Desktop" "Desktop.lnk" "$DesktopLink"
     !insertmacro Place "Start" "Start.lnk" "$StartLink"
     ClearErrors
-    WriteRegStr HKCU "$RegPath" "DisplayName" "续页 · Afterpage"
+    WriteRegStr HKCU "$RegPath" "DisplayName" "续页 · Afterpage 双库版"
     WriteRegStr HKCU "$RegPath" "Publisher" "Kiasma1"
     WriteRegStr HKCU "$RegPath" "DisplayVersion" "${VER}"
     WriteRegStr HKCU "$RegPath" "DisplayIcon" '"$INSTDIR\${EXE}",0'
@@ -390,6 +457,9 @@ ready:
     WriteRegStr HKCU "$RegPath" "State" "complete"
     IfErrors failure
 success:
+    ${If} $Sandbox == 0
+        Exec '"$INSTDIR\${EXE}" --engine-enable'
+    ${EndIf}
     SetErrorLevel 0
     Goto end
 failure:
@@ -410,10 +480,21 @@ end:
 SectionEnd
 
 Section "Uninstall"
+    StrCpy $Mode "verify"
+    Call un.Validate
+    IfErrors changed
+    ${If} $Sandbox == 0
+        ClearErrors
+        ExecWait '"$INSTDIR\${EXE}" --engine-remove' $0
+        IfErrors changed
+        StrCmp $0 0 0 changed
+        Sleep 650
+    ${EndIf}
     Call un.Remove
-    IfErrors +2
+    IfErrors changed
     Goto done
-    !insertmacro Die 26 "请先退出续页，再检查安装目录中的文件及快捷方式是否有变更。个人记忆已保留。"
+changed:
+    !insertmacro Die 26 "请先退出续页，检查客户端 Hook、安装文件及快捷方式有无改动。个人记忆已保留。"
 done:
     SetErrorLevel 0
 SectionEnd

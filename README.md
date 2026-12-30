@@ -5,22 +5,30 @@
 <h1 align="center">续页 · Afterpage</h1>
 
 <p align="center">每一次对话，都有前文。</p>
-<p align="center">Windows x64 · Rust · WebView2 · 0.1.6</p>
+<p align="center">Windows x64 · Rust · WebView2 · 0.2.0</p>
 <p align="center"><a href="Afterpage-Iris-Identity.pdf">品牌手册 PDF</a> · <a href="memory-failover/维护.md">部署与维护</a> · <a href="memory-failover/browser/README.md">浏览器扩展</a> · <a href="LICENSE">MITNC-1.1</a></p>
 
 续页是一款面向 Windows 的本地 AI 记忆管理工具。它把 ai-memory 和 Hindsight 放在同一个界面里，让你按项目查找对话、查看会话时间线，并在不同客户端之间接续工作。
 
 ![续页的鸢尾紫桌面图标和四种托盘状态](Afterpage-Iris.png)
 
-## 下载 Windows 安装包
+## 下载 Windows 双库版
 
-**[下载续页 0.1.6 · Windows x64 安装包](https://github.com/Kiasma1/Afterpage/releases/download/v0.1.6/Afterpage-0.1.6-Windows-x64-Setup.exe)**　[发布说明及 SHA-256](https://github.com/Kiasma1/Afterpage/releases/tag/v0.1.6)
+**[下载续页 0.2.0 · Windows x64 安装包](https://github.com/Kiasma1/Afterpage/releases/download/v0.2.0/Afterpage-0.2.0-Windows-x64-Setup.exe)**　[发布说明和 SHA-256](https://github.com/Kiasma1/Afterpage/releases/tag/v0.2.0)　[保留 0.1.6 单机版](https://github.com/Kiasma1/Afterpage/releases/tag/v0.1.6)
 
-适用于 Windows 10 / 11 x64。运行安装程序，完成后从桌面或开始菜单打开「续页 Afterpage」。安装器按当前用户安装，若设备缺少 WebView2，首次安装需要联网。此版本的安装包未签名。
+适用于 Windows 10 / 11 x64。使用当前用户安装，安装包未作代码签名。首次启动需要联网，预留至少 2 GB 磁盘空间。
 
-**想立即记录内容**　点击「新建记忆」，直接保存到收件箱，或在所属项目中输入新名称。按 Ctrl + K 搜索当前项目。单机使用无需额外安装模型、Node.js 或 Python。记录存放在 `%LOCALAPPDATA%\Afterpage\local.sqlite3`，未单独加密，卸载时保留。
+1. 运行安装包，阅读数据保存及客户端接入说明，同意后安装。程序内含 ai-memory 3.7.5 和 Node.js，会自动下载约 337 MB 的 Hindsight、Python 和 PostgreSQL 运行文件，缺少 WebView2 时也会联网安装。无需配置端口、模型或 API 密钥。
+2. 打开「续页 Afterpage 双库版」，等待「双库运行中」。点「双库与接续」检查接入情况。重启已打开的客户端。在 Codex 的 `/hooks` 中审核续页的两条 Hook。其他客户端若要求授权，也需本人确认。
+3. 用 Codex、Antigravity 或 Gemini CLI 在一个本地项目里完成一轮对话。打开「查看接续记录」确认主库和备用库均显示「已核验」。换一个已接入的客户端，打开同一项目，输入 **继续之前的工作**。
 
-**已有双库**　检测到兼容的本机桥接时会尝试读取已登记项目。自动双写、原生托盘和跨客户端接续需要独立的 ai-memory、Hindsight 及桥接配置。安装包不会修改客户端 Hook、安装数据库或把本地记忆自动同步到双库。
+自动接入面向已有用户配置的客户端。浏览器扩展仍需主动开启。遇到已部署的独立桥接，续页保留原配置和服务。双库版与 0.1.6 的安装位置和快捷方式分开，手动笔记沿用同一份本地数据库。
+
+### 保存范围
+
+- 自动接入只处理今后的任务和最终回复摘录。按 Git 项目根目录或同一工作文件夹隔离。记忆和配置留在当前 Windows 用户的电脑上，接续时选中的历史摘录会进入接收端 AI 的上下文，受该客户端自身的数据政策约束。
+- 手动笔记通过「新建记忆」保存，按 Ctrl + K 搜索。笔记独立保存在 `%LOCALAPPDATA%\Afterpage\local.sqlite3`，不会自动写入 AI 的两个数据库。
+- 本地文件没有额外加密，自动脱敏无法识别所有敏感信息。处理保密内容前，请在「双库与接续」暂停采集，或在项目根目录创建 `.afterpage-off`。卸载时移除本版管理的 Hook 和登录启动项，保留个人数据与恢复材料。
 
 ## 它怎样工作
 
@@ -31,7 +39,7 @@
 
 ## 从源码开始
 
-希望参与开发或自行构建时，可以先运行以下测试。访问双库还需要配置两套本机服务、桥接目录和项目映射。仓库不含个人记忆、配置原件、凭据、已登录的浏览器数据或数据库备份。
+希望参与开发或自行构建时，可以先运行以下测试。从源代码单独运行桌面程序时，不会自动带上安装器的运行环境。仓库不含个人记忆、配置原件、凭据、已登录的浏览器数据或数据库备份。
 
 建议使用 Windows x64、Node.js 24、支持 Rust 2024 edition 的 MSVC 工具链、Visual Studio C++ Build Tools 和 Windows SDK。界面运行需要 Microsoft Edge WebView2 Runtime。
 
@@ -40,7 +48,7 @@
 ```powershell
 git clone https://github.com/Kiasma1/Afterpage.git
 Set-Location .\Afterpage\memory-failover
-node --test test.cjs smoke.cjs windows.test.cjs handoff.test.cjs deploy.test.cjs browser/browser.test.cjs
+node --test test.cjs smoke.cjs windows.test.cjs handoff.test.cjs deploy.test.cjs browser/browser.test.cjs dual.test.cjs client-hooks.test.cjs
 Set-Location .\desktop
 node --test app.test.cjs
 cargo test --release --locked
@@ -57,7 +65,7 @@ cargo build --release --locked
 .\build-windows.ps1 -MakeNSIS 'C:\NSIS\makensis.exe' -WebView2Bootstrapper 'C:\Downloads\MicrosoftEdgeWebview2Setup.exe'
 ```
 
-安装程序仅打包应用程序、许可证、第三方声明和品牌手册，另外内置 WebView2 官方在线引导程序。发布前请解包检查文件清单、版本、个人路径和依赖项。
+构建脚本获取并核验官方 ai-memory 和 Node.js 二进制文件，加入双库接入脚本、运行依赖锁、许可、品牌手册和 WebView2 引导程序。发布前请解包检查文件清单、版本、个人路径和依赖项。
 
 ## 目录
 
@@ -72,7 +80,7 @@ cargo build --release --locked
 
 ## 部署前须知
 
-[维护指南](memory-failover/维护.md)列出了本机目录、服务端口、补丁基线、验证命令和回滚顺序。部署脚本需要针对自己的工作目录和既有客户端配置进行核对。直接运行可能修改客户端 Hook、注册启动项或创建 Bank。
+[维护指南](memory-failover/维护.md)列出了本机目录、服务端口、补丁基线、验证命令和回滚顺序。手动部署旧版独立桥接时，部署脚本需要针对自己的工作目录和既有客户端配置进行核对。直接运行可能修改客户端 Hook、注册启动项或创建 Bank。
 
 公开版保留自动化测试和合成数据。真实环境检查需要自行准备隔离的验收项目。请勿把真实提示词、日志、会话正文、密钥或备份附在公开 Issue 中。
 

@@ -36,6 +36,7 @@ use windows_sys::{
 use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtWindows};
 mod hbank;
 mod local;
+mod engine;
 mod monitor;
 mod records;
 mod tray;
@@ -163,7 +164,8 @@ fn primary(p: &Project, r: &Request, n: usize, session: bool) -> Result<Vec<Reco
 const PAGE: usize = 28;
 fn dispatch(r: &Request) -> Result<Value> {
     match r.action.as_str() {
-        "mode" => return Ok(json!({"bridge":bridge_mode()})),
+        "mode" => return Ok(json!({"bridge":bridge_mode(),"managed":engine::installed()})),
+        "engine-status" | "engine-read" | "engine-rescan" | "engine-pause" | "engine-resume" => return engine::dispatch(r),
         "local-list" | "local-save" | "local-delete" => return local::dispatch(r),
         "projects" => return bridge(""),
         "tray-status" => {
@@ -352,6 +354,8 @@ const MEASURE: &str = r#"(() => {
     brand:named('.brand strong','续页') && named('.brand small','Afterpage'),
     logo:!!logo && shown(logo) && logo.clientWidth === 39 && logo.clientHeight === 39 &&
       !!logo.querySelector('path') && logo.getBBox().width > 0,
+    managed:count('#engine-open') === 1 && count('#engine-panel') === 1,
+    online:!!document.querySelector('#engine-panel') && document.querySelector('#engine-panel').textContent.includes('双库运行中'),
     local:!!document.querySelector('#local-view[data-ready="true"]') &&
       count('#local-add') === 1 && count('#local-search') === 1,
     navigation:count('#nav button[data-nav]'),cards:count('.cards .card'),
@@ -434,7 +438,7 @@ fn app(check_ui: bool) -> Result<()> {
             if check_ui
                 && !matches!(
                     r.action.as_str(),
-                    "mode" | "projects" | "overview" | "local-list"
+                    "mode" | "projects" | "overview" | "local-list" | "engine-status"
                 )
             {
                 return;
@@ -612,6 +616,13 @@ fn package_check() -> Result<Value> {
 }
 
 fn main() {
+    match env::args().nth(1).as_deref() {
+        Some("--engine") => std::process::exit(if engine::host("serve").is_ok(){0}else{1}),
+        Some("--engine-enable") => std::process::exit(if engine::host("enable").is_ok(){0}else{1}),
+        Some("--engine-remove") => std::process::exit(if engine::host("remove").is_ok(){0}else{1}),
+        None if engine::installed() => {let _ = engine::launch();},
+        _ => {}
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-tray")) {
         match dispatch(&Request {
             action: "tray-status".into(),

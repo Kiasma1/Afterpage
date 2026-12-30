@@ -483,7 +483,72 @@ function localProjectList(rows,selected){
 function localCards(rows){
  return rows.map((r,i)=>'<article class="panel local-note"><div class="line between"><time>'+date(r.at,true)+'</time><div class="line"><button class="text" data-local-edit="'+i+'">编辑</button><button class="text bad" data-local-remove="'+i+'">删除</button></div></div><p>'+esc(r.text)+'</p></article>').join('');
 }
+let managed=false,engineState={},engineTick,engineRequest=0;
+function engineSummary(s){
+ if(s.starting)return '正在初始化本机双库…';
+ if(s.stale)return '后台连接中断';
+ if(s.paused)return '采集已暂停';
+ if(s.aim?.online&&s.hs?.online)return '双库运行中';
+ if(s.hs?.online)return '备用库接续中';
+ return s.aim?.online?'主库运行中':'正在准备双库';
+}
+function enginePanel(s){
+ const service=(name,x,n)=>'<div><b>'+name+'</b>'+badge(!s.stale&&x?.online?'在线':'未就绪',!s.stale&&x?.online?'ok':'')+
+   '<small>'+esc(s.stale?'请重新检测服务':x?.message||'等待服务启动')+' · 待补写 '+esc(n||0)+'</small></div>';
+ return '<div class="line between"><strong>'+esc(engineSummary(s))+'</strong><button class="text" id="engine-history">查看接续记录 →</button></div>'+
+  '<div class="engine-grid">'+service('ai-memory',s.aim,s.pendingAim)+service('Hindsight',s.hs,s.pendingHs)+'</div>'+
+  '<small>AI 会话按项目自动双写。下方的手动笔记只存在本机收件箱或所选项目。</small>';
+}
+async function refreshEngine(){
+ clearTimeout(engineTick);
+ if(!managed||view!=='local'||!$('engine-panel'))return;
+ const current=++engineRequest;
+ let s;
+ try{s=await rpc('engine-status')}catch{s={stale:true}}
+ if(current!==engineRequest||!managed||view!=='local'||!$('engine-panel'))return;
+ engineState=s;
+ const html=enginePanel(s);
+ if($('engine-panel').innerHTML!==html)$('engine-panel').innerHTML=html;
+ $('local-status').textContent=engineSummary(s);
+ if($('engine-modal-state'))$('engine-modal-state').textContent=engineSummary(s);
+ engineTick=setTimeout(refreshEngine,s.aim?.online&&s.hs?.online?5500:2400);
+}
+function engineModal(){
+ const s=engineState,box=$('modal');
+ const labels={installed:'已接入 · 待客户端授权或重启',absent:'未检测到',conflict:'配置有冲突，已保留原件',error:'接入未完成'};
+ const names={codex:'Codex',agy:'Antigravity',gemini:'Gemini CLI'};
+ const clients=Object.entries(names).map(([k,name])=>'<div class="line between"><b>'+name+'</b><small>'+esc(labels[s.clients?.[k]]||'检测中')+'</small></div>').join('');
+ const rows=(s.recent||[]).map(r=>'<button class="option" data-turn="'+esc(r.seq)+'"><div class="line between"><strong class="trunc">'+esc(baseName(r))+'</strong><small>'+esc(names[r.client])+' · '+date(r.started)+'</small></div><small>'+esc(r.root)+'</small><small>主库 '+(r.aim?'已核验':'待补写')+'　备用 '+(r.hs?'已核验':'待补写')+(r.source?'　接续自 '+esc(r.source):'')+'</small></button>').join('');
+ box.innerHTML='<div class="line between headrow"><h2>双库与接续</h2>'+btn('close','关闭','x','text')+'</div><b id="engine-modal-state">'+esc(engineSummary(s))+'</b><div class="line engine-actions"><button class="btn" id="engine-retry">重新检测</button><button class="btn" id="engine-toggle">'+(s.paused?'恢复采集':'暂停采集')+'</button></div>'+clients+
+ '<p>重启客户端并按提示授权。Codex 需在 /hooks 中信任续页的两条命令。用另一个客户端打开同一项目，说「继续之前的工作」。</p>'+
+ '<p class="muted">只记录今后的用户任务与最终回复摘录，保存在本机。项目根放置 .afterpage-off 可排除该项目。暂停采集后旧队列仍会补写。</p>'+
+ '<h3>最近记录 · '+esc(s.total||0)+' 条</h3><div class="scroll">'+(rows||'<p>完成首轮已接入的 AI 会话后，这里将显示写入回执。</p>')+'</div>';
+ if(!box.open)box.showModal();
+}
+async function engineClick(el){
+ if(el.id==='engine-open'||el.id==='engine-history'||el.id==='engine-back'){await refreshEngine();if(view==='local')engineModal();return}
+ if(el.dataset.turn!=null){
+   try{
+     const r=await rpc('engine-read',{id:String(el.dataset.turn)});
+     if(!$('modal').open||!$('engine-modal-state'))return;
+     $('modal').innerHTML='<div class="line between"><h2>'+esc(r.source)+'</h2>'+btn('close','关闭','x','text')+'</div><p class="local-sample">'+esc(r.text)+'</p><button class="btn" id="engine-back">返回记录</button>';
+   }catch(e){toast(e.message)}
+   return;
+ }
+ el.disabled=true;
+ try{
+   const a=el.id==='engine-toggle'?(engineState.paused?'engine-resume':'engine-pause'):'engine-rescan';
+   await rpc(a);await refreshEngine();
+   if(a==='engine-rescan')toast('正在检查服务和已安装的客户端');
+   if($('modal').open&&$('engine-modal-state'))engineModal();
+ }catch(e){toast(e.message)}
+ finally{el.disabled=false}
+}
 function localContext(){
+ if(managed){
+  $('health').innerHTML='<small id="local-status" role="status">准备本机双库…</small><button class="btn" id="engine-open">双库与接续</button><small>在 Codex 的 /hooks 信任续页命令</small>';
+  return;
+ }
  $('health').innerHTML='<small id="local-status" role="status">'+(localBridge==='ready'?'本地内容独立保存':localBridge==='missing'?'尚未配置双库桥接':'双库桥接需要检查')+'</small><button class="text" id="local-guide">如何接入双库</button><button class="btn" id="local-retry">'+icon('refresh',15)+(localBridge==='ready'?'返回双库':'重新检测双库')+'</button>';
 }
 function showLocalGuide(){
@@ -498,7 +563,8 @@ function localView(){
  document.querySelector('aside .caption').textContent='本地项目';
  $('nav').innerHTML='';localContext();
  $('actions').innerHTML='<button class="btn primary" id="local-add">'+icon('plus',17)+'新建记忆</button>';
- $('page').innerHTML='<div id="local-view"><div class="local-tools"><label class="search">'+icon('search')+'<input type="search" maxlength="160" aria-label="搜索当前本地项目" placeholder="搜索当前项目　Ctrl + K" id="local-search" autocomplete="off"></label><button class="btn" id="local-refresh">'+icon('refresh',16)+'刷新</button></div><div id="local-results"></div></div>';
+ $('page').innerHTML='<div id="local-view">'+(managed?'<div class="panel" id="engine-panel">正在读取双库状态…</div>':'')+'<div class="local-tools"><label class="search">'+icon('search')+'<input type="search" maxlength="160" aria-label="搜索当前本地项目" placeholder="搜索当前项目　Ctrl + K" id="local-search" autocomplete="off"></label><button class="btn" id="local-refresh">'+icon('refresh',16)+'刷新</button></div><div id="local-results"></div></div>';
+ if(managed)refreshEngine();
  const search=$('local-search');
  search.value=localQuery;
  search.oninput=()=>{
@@ -578,7 +644,7 @@ function localEditor(row=null,remove=false){
 async function chooseMode(){
  const retry=view==='local',key=epoch;
  if(retry)$('local-retry').disabled=true;
- try{localBridge=(await rpc('mode')).bridge}catch{localBridge='incomplete'}
+ try{const mode=await rpc('mode');localBridge=mode.bridge;managed=mode.managed===true}catch{localBridge='incomplete'}
  if(epoch!==key)return;
  if(localBridge!=='ready'){
   if(retry){localContext();toast('尚未连接双库，请检查本机桥接配置。');return}
@@ -595,6 +661,7 @@ async function chooseMode(){
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||el.disabled)return;
  const d=el.dataset;
+ if(managed&&(el.id.startsWith('engine-')||el.dataset.turn!=null))return engineClick(el);
  if(el.id==='local-entry')return localView();
  if(el.id==='local-guide')return showLocalGuide();
  if(el.id==='local-retry')return chooseMode();

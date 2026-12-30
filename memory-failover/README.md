@@ -1,5 +1,9 @@
 # ai-memory 与 Hindsight 本机桥接
 
+Windows 双库安装版自动运行 [engine.cjs](engine.cjs)，通过 [client-hooks.cjs](client-hooks.cjs) 维护客户端接入，用 [dual.cjs](dual.cjs) 管理按项目隔离的接续和补写。普通用户按[安装说明](../README.md)操作即可。
+
+## 独立桥接维护
+
 先阅读[部署与维护](维护.md)和[浏览器接入](browser/README.md)。本目录提供桥接程序、管理工具和测试，不包含任何用户的本机运行配置。
 
 正常使用从 PowerShell 运行 `memory-failover status`。用 `memory-failover doctor` 查看客户端授权、运行文件和服务状态。首次使用 Codex CLI 需在 `/hooks` 审核两条新增命令。不要重复执行安装向导或另装一套自动采集插件。

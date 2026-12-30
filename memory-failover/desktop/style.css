@@ -175,3 +175,11 @@ nav:has([data-local-project]){grid-template-columns:minmax(0,1fr);min-height:56p
 #local-form p{margin:0}
 #local-form .primary:last-child{min-width:78px}
 #local-error:empty{display:none}
+
+#engine-panel{margin:0 0 16px;padding:16px 20px}
+.engine-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:14px 0}
+.engine-grid small{display:block;overflow-wrap:anywhere;margin-top:6px}
+.engine-grid b{margin-right:10px}
+.engine-actions{margin:12px 0}
+#engine-modal-state~.scroll{max-height:28vh;overflow:auto}
+#engine-modal-state~.scroll small{display:block;overflow-wrap:anywhere}
