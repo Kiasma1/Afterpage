@@ -34,9 +34,12 @@ use windows_sys::{
     core::w,
 };
 use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtWindows};
-mod hbank;
-mod local;
+mod advanced;
 mod engine;
+mod hbank;
+mod instance;
+mod local;
+mod managed_tray;
 mod monitor;
 mod records;
 mod tray;
@@ -165,7 +168,9 @@ const PAGE: usize = 28;
 fn dispatch(r: &Request) -> Result<Value> {
     match r.action.as_str() {
         "mode" => return Ok(json!({"bridge":bridge_mode(),"managed":engine::installed()})),
-        "engine-status" | "engine-read" | "engine-rescan" | "engine-pause" | "engine-resume" => return engine::dispatch(r),
+        "engine-status" | "engine-read" | "engine-rescan" | "engine-pause" | "engine-resume" => {
+            return engine::dispatch(r);
+        }
         "local-list" | "local-save" | "local-delete" => return local::dispatch(r),
         "projects" => return bridge(""),
         "tray-status" => {
@@ -398,6 +403,9 @@ fn app(check_ui: bool) -> Result<()> {
         .with_window_icon(Some(logo))
         .with_taskbar_icon(Some(taskbar))
         .build(&loop_)?;
+    if !check_ui {
+        instance::mark(window.hwnd() as HWND, false)?;
+    }
     let mut startup = if check_ui {
         None
     } else {
@@ -617,10 +625,19 @@ fn package_check() -> Result<Value> {
 
 fn main() {
     match env::args().nth(1).as_deref() {
-        Some("--engine") => std::process::exit(if engine::host("serve").is_ok(){0}else{1}),
-        Some("--engine-enable") => std::process::exit(if engine::host("enable").is_ok(){0}else{1}),
-        Some("--engine-remove") => std::process::exit(if engine::host("remove").is_ok(){0}else{1}),
-        None if engine::installed() => {let _ = engine::launch();},
+        Some("--engine") => std::process::exit(if engine::host("serve").is_ok() { 0 } else { 1 }),
+        Some("--engine-enable") => {
+            std::process::exit(if engine::host("enable").is_ok() { 0 } else { 1 })
+        }
+        Some("--engine-remove") => {
+            std::process::exit(if engine::host("remove").is_ok() { 0 } else { 1 })
+        }
+        Some("--check-advanced") => {
+            if advanced::open(true).is_err() {
+                std::process::exit(1);
+            }
+            return;
+        }
         _ => {}
     }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-tray")) {
@@ -654,7 +671,25 @@ fn main() {
         return;
     }
     let check_ui = env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-ui"));
-    if app(check_ui).is_err() {
+    let advanced = env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--advanced"));
+    let _guard = if !check_ui {
+        match instance::claim(advanced) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => return,
+            Err(_) => std::process::exit(1),
+        }
+    } else {
+        None
+    };
+    if !advanced && !check_ui && engine::installed() {
+        let _ = engine::launch();
+    }
+    let result = if advanced {
+        advanced::open(false)
+    } else {
+        app(check_ui)
+    };
+    if result.is_err() {
         if check_ui {
             eprintln!("WebView2 隐藏首屏自检启动失败");
             std::process::exit(1);

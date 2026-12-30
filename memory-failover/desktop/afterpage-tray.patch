@@ -1,3 +1,5 @@
+diff --git a/build.rs b/build.rs
+index 4d71003..60f5a25 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -1,8 +1,16 @@
@@ -19,9 +21,35 @@
          res.set("ProductName", "ai-memory");
          res.set("FileDescription", "ai-memory Windows 桌面控制台与托盘守护");
          res.set("OriginalFilename", "ai-memory-windows.exe");
+diff --git a/src/main.rs b/src/main.rs
+index b0f4b48..ff3b4c2 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -218,7 +218,7 @@
+@@ -70,6 +70,7 @@ const CMD_STOP_SERVICE: usize = 1007;
+ const CMD_TOGGLE_AUTOSTART: usize = 1008;
+ const CMD_EXIT_KEEP_SERVICE: usize = 1009;
+ const CMD_STOP_AND_EXIT: usize = 1010;
++const CMD_ADVANCED: usize = 1011;
+ 
+ #[derive(Debug, Clone, Copy, Default)]
+ struct LiveStatus {
+@@ -111,6 +112,15 @@ fn main() {
+         std::env::remove_var("AI_MEMORY_LLM_MODEL");
+     }
+ 
++    if std::env::args_os().skip(1).any(|a| a == "--check-routes") {
++        let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
++        if !check_routes() {
++            eprintln!("ROUTES_FAIL");
++            std::process::exit(2);
++        }
++        println!("ROUTES_OK DOUBLE_CLICK=Afterpage OPEN_1001=Afterpage ADVANCED_1011=NativeConsole TARGET_READY={}", afterpage_command().is_some());
++        return;
++    }
+     let mode = parse_cli_flags(std::env::args());
+     install_panic_logger();
+     if mode == LaunchMode::SelfTest {
+@@ -218,7 +228,7 @@ fn run_gui(mode: LaunchMode) {
          )
          .ok()
          .map(|h| HICON(h.0))
@@ -30,7 +58,7 @@
      };
  
      unsafe {
-@@ -293,7 +293,7 @@
+@@ -293,7 +303,7 @@ fn run_gui(mode: LaunchMode) {
      let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
      let webview = WebViewHost::new(paths.webview_dir.clone(), paths.token_file.clone());
  
@@ -39,7 +67,186 @@
  
      APP.with(|cell| {
          *cell.borrow_mut() = Some(AppContext {
-@@ -821,7 +821,7 @@
+@@ -322,7 +332,7 @@ fn run_gui(mode: LaunchMode) {
+     );
+ 
+     if mode == LaunchMode::Normal {
+-        request_open_main_window();
++        open_afterpage();
+     }
+ 
+     unsafe {
+@@ -414,6 +424,132 @@ fn post_status_update(host_hwnd_raw: isize, healthy: bool, draining: bool, pendi
+     }
+ }
+ 
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum WindowTarget {
++    Afterpage,
++    NativeConsole,
++}
++
++// Used by the live host and --check-routes. Neither dispatches a console
++// action on a failed Afterpage launch, nor changes service state.
++fn window_target(msg: u32, command: usize, event: usize) -> Option<WindowTarget> {
++    match msg {
++        WM_APP_ACTIVATE => Some(WindowTarget::Afterpage),
++        WM_TRAY_ICON if event as u32 & 0xffff == WM_LBUTTONDBLCLK => Some(WindowTarget::Afterpage),
++        WM_COMMAND => match command & 0xffff {
++            CMD_OPEN_WINDOW => Some(WindowTarget::Afterpage),
++            CMD_ADVANCED => Some(WindowTarget::NativeConsole),
++            _ => None,
++        },
++        _ => None,
++    }
++}
++
++fn checked_afterpage_path(home: &std::path::Path) -> Option<std::path::PathBuf> {
++    use std::os::windows::fs::MetadataExt;
++    const REPARSE: u32 = 0x400;
++
++    // Only the known local profile and its direct children may be used.
++    if !home.is_absolute()
++        || !matches!(
++            home.components().next(),
++            Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))
++        )
++    {
++        return None;
++    }
++    let dir = home.join(".memory-failover");
++    let exe = dir.join("MemoryDesk.exe");
++    for component in [home, &dir, &exe] {
++        let meta = component.symlink_metadata().ok()?;
++        if meta.file_attributes() & REPARSE != 0 || meta.is_dir() != (component != exe) {
++            return None;
++        }
++    }
++    Some(exe)
++}
++
++fn afterpage_command() -> Option<std::process::Command> {
++    use std::os::windows::ffi::OsStringExt;
++    use windows::Win32::System::Com::CoTaskMemFree;
++    use windows::Win32::UI::Shell::{FOLDERID_Profile, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
++
++    // Ask Windows for the profile belonging to the calling token. Never
++    // launch a relative executable, use PATH, or interpret shell arguments.
++    let home = unsafe {
++        let p = SHGetKnownFolderPath(&FOLDERID_Profile, KF_FLAG_DEFAULT, None).ok()?;
++        let home = std::ffi::OsString::from_wide(p.as_wide());
++        CoTaskMemFree(Some(p.0.cast()));
++        std::path::PathBuf::from(home)
++    };
++    let exe = checked_afterpage_path(&home)?;
++    let mut cmd = std::process::Command::new(&exe);
++    cmd.current_dir(exe.parent()?).env("USERPROFILE", home);
++    Some(cmd)
++}
++
++fn open_afterpage() {
++    if afterpage_command().and_then(|mut cmd| cmd.spawn().ok()).is_some() {
++        return;
++    }
++    let status = APP.with(|cell| {
++        let guard = cell.borrow();
++        let ctx = guard.as_ref()?;
++        Some((ctx.host_hwnd, ctx.icons.error(), ctx.status))
++    });
++    if let Some((host, icon, s)) = status {
++        let notice = BalloonNotice {
++            title: "无法打开续页".into(),
++            body: "请检查当前用户的续页程序。可从「高级管理」打开 ai-memory 控制台。".into(),
++            is_error: true,
++        };
++        update_tray_icon(host, icon, s.healthy, s.draining, s.pending, Some(&notice));
++    }
++}
++
++fn check_routes() -> bool {
++    use WindowTarget::*;
++    window_target(WM_TRAY_ICON, 0, WM_LBUTTONDBLCLK as usize) == Some(Afterpage)
++        && window_target(WM_COMMAND, 1001, 0) == Some(Afterpage)
++        && window_target(WM_COMMAND, 1011, 0) == Some(NativeConsole)
++        && window_target(WM_APP_ACTIVATE, 0, 0) == Some(Afterpage)
++        && (1002..=1010).all(|id| window_target(WM_COMMAND, id, 0).is_none())
++        && window_target(WM_TRAY_ICON, 0, WM_RBUTTONUP as usize).is_none()
++        && parse_cli_flags(["app", "--minimized"]) == LaunchMode::Minimized
++}
++
++#[cfg(test)]
++mod afterpage_tests {
++    use super::*;
++
++    #[test]
++    fn open_and_advanced_are_distinct() {
++        assert!(check_routes());
++        assert_eq!(window_target(WM_COMMAND, 0xffff, 0), None);
++        assert_eq!(window_target(WM_TRAY_ICON, 0, 0), None);
++        assert_eq!(window_target(WM_COMMAND, 1001 | (2 << 16), 0), Some(WindowTarget::Afterpage));
++    }
++
++    #[test]
++    fn only_a_fixed_profile_executable_is_accepted() {
++        assert!(checked_afterpage_path(std::path::Path::new(".")).is_none());
++        let home = std::env::temp_dir().join(format!("tray-test-{}", std::process::id()));
++        std::fs::create_dir(&home).unwrap();
++        let dir = home.join(".memory-failover");
++        let exe = dir.join("MemoryDesk.exe");
++        std::fs::create_dir(&dir).unwrap();
++        assert!(checked_afterpage_path(&home).is_none());
++        std::fs::create_dir(&exe).unwrap();
++        assert!(checked_afterpage_path(&home).is_none());
++        std::fs::remove_dir(&exe).unwrap();
++        std::fs::write(&exe, b"not executed").unwrap();
++        assert_eq!(checked_afterpage_path(&home).as_deref(), Some(exe.as_path()));
++        std::fs::remove_file(exe).unwrap();
++        std::fs::remove_dir(dir).unwrap();
++        std::fs::remove_dir(home).unwrap();
++    }
++}
++
+ fn request_open_main_window() {
+     enum OpenAction {
+         ShowNow(HWND, WebViewHost),
+@@ -634,6 +770,7 @@ fn show_context_menu(hwnd: HWND) {
+ 
+         append(MF_STRING, CMD_OPEN_WINDOW, "打开主窗口");
+         let _ = SetMenuDefaultItem(menu, CMD_OPEN_WINDOW as u32, 0);
++        append(MF_STRING, CMD_ADVANCED, "高级管理");
+         append(MF_STRING, CMD_OPEN_BROWSER, "在默认浏览器中打开（自动复制密码）");
+         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+ 
+@@ -760,20 +897,20 @@ unsafe extern "system" fn host_wnd_proc(
+     wparam: WPARAM,
+     lparam: LPARAM,
+ ) -> LRESULT {
++    if let Some(target) = window_target(msg, wparam.0, lparam.0 as usize) {
++        match target {
++            WindowTarget::Afterpage => open_afterpage(),
++            WindowTarget::NativeConsole => request_open_main_window(),
++        }
++        return LRESULT(0);
++    }
+     match msg {
+         WM_TRAY_ICON => {
+-            let ev = (lparam.0 as u32) & 0xFFFF;
+-            if ev == WM_LBUTTONDBLCLK {
+-                request_open_main_window();
+-            } else if ev == WM_RBUTTONUP {
++            if (lparam.0 as u32) & 0xFFFF == WM_RBUTTONUP {
+                 show_context_menu(hwnd);
+             }
+             LRESULT(0)
+         }
+-        WM_APP_ACTIVATE => {
+-            request_open_main_window();
+-            LRESULT(0)
+-        }
+         WM_APP_STATUS_UPDATE => {
+             let healthy = (wparam.0 & 1) != 0;
+             let draining = (wparam.0 & 2) != 0;
+@@ -821,7 +958,7 @@ unsafe extern "system" fn host_wnd_proc(
                      };
                      OpenReadyAction::NotifyFail(
                          ctx.host_hwnd,
@@ -48,28 +255,56 @@
                          ctx.status.pending,
                          notice,
                      )
+@@ -864,7 +1001,6 @@ unsafe extern "system" fn host_wnd_proc(
+         WM_COMMAND => {
+             let cmd = wparam.0 & 0xFFFF;
+             match cmd {
+-                CMD_OPEN_WINDOW => request_open_main_window(),
+                 CMD_OPEN_BROWSER => trigger_open_in_browser(),
+                 CMD_DRAIN_NOW => {
+                     APP.with(|cell| {
+diff --git a/src/tray_icons.rs b/src/tray_icons.rs
+index 5fc6f6b..736ea64 100644
 --- a/src/tray_icons.rs
 +++ b/src/tray_icons.rs
 @@ -1,125 +1,94 @@
 -use windows::Win32::Graphics::Gdi::{
 -    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
 -    DeleteObject, HBITMAP,
+-};
 +use windows::Win32::Foundation::HINSTANCE;
 +use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-+use windows::Win32::UI::WindowsAndMessaging::{
+ use windows::Win32::UI::WindowsAndMessaging::{
+-    CreateIconIndirect, DestroyIcon, HICON, ICONINFO,
 +    DestroyIcon, GetSystemMetrics, HICON, IMAGE_ICON, LoadImageW, SM_CXSMICON,
  };
--use windows::Win32::UI::WindowsAndMessaging::{
--    CreateIconIndirect, DestroyIcon, HICON, ICONINFO,
--};
 -use windows_core::BOOL;
 +use windows::core::PCWSTR;
  
  use crate::logic::TrayDot;
  
+-pub struct StatusIcons {
+-    pub green: HICON,
+-    pub amber: HICON,
+-    pub red: HICON,
+-}
 +// LoadImageW without LR_SHARED returns an owned icon, including on partial initialization.
 +struct OwnedIcon(HICON);
-+
+ 
+-impl StatusIcons {
+-    pub fn create() -> windows_core::Result<Self> {
+-        Ok(Self {
+-            green: create_dot_icon((34, 197, 94), (21, 128, 61))?,
+-            amber: create_dot_icon((245, 158, 11), (180, 83, 9))?,
+-            red: create_dot_icon((239, 68, 68), (185, 28, 28))?,
+-        })
+-    }
+-
+-    pub fn for_dot(&self, dot: TrayDot) -> HICON {
+-        match dot {
+-            TrayDot::Green => self.green,
+-            TrayDot::Amber => self.amber,
+-            TrayDot::Red => self.red,
 +impl OwnedIcon {
 +    fn load(id: usize) -> windows_core::Result<Self> {
 +        unsafe {
@@ -84,90 +319,22 @@
 +                Default::default(),
 +            )?;
 +            Ok(Self(HICON(handle.0)))
-+        }
-+    }
-+}
-+
-+impl Drop for OwnedIcon {
-+    fn drop(&mut self) {
-+        unsafe {
-+            let _ = DestroyIcon(self.0);
-+        }
-+    }
-+}
-+
- pub struct StatusIcons {
--    pub green: HICON,
--    pub amber: HICON,
--    pub red: HICON,
-+    normal: OwnedIcon,
-+    syncing: OwnedIcon,
-+    offline: OwnedIcon,
-+    error: OwnedIcon,
- }
- 
- impl StatusIcons {
-     pub fn create() -> windows_core::Result<Self> {
-         Ok(Self {
--            green: create_dot_icon((34, 197, 94), (21, 128, 61))?,
--            amber: create_dot_icon((245, 158, 11), (180, 83, 9))?,
--            red: create_dot_icon((239, 68, 68), (185, 28, 28))?,
-+            normal: OwnedIcon::load(1)?,
-+            syncing: OwnedIcon::load(2)?,
-+            offline: OwnedIcon::load(3)?,
-+            error: OwnedIcon::load(4)?,
-         })
-+    }
-+
-+    pub fn normal(&self) -> HICON {
-+        self.normal.0
-+    }
-+
-+    pub fn offline(&self) -> HICON {
-+        self.offline.0
-+    }
-+
-+    pub fn error(&self) -> HICON {
-+        self.error.0
-     }
- 
-     pub fn for_dot(&self, dot: TrayDot) -> HICON {
-         match dot {
--            TrayDot::Green => self.green,
--            TrayDot::Amber => self.amber,
--            TrayDot::Red => self.red,
-+            TrayDot::Green => self.normal(),
-+            TrayDot::Amber => self.syncing.0,
-+            TrayDot::Red => self.offline(),
          }
      }
  }
  
 -impl Drop for StatusIcons {
--    fn drop(&mut self) {
--        unsafe {
++impl Drop for OwnedIcon {
+     fn drop(&mut self) {
+         unsafe {
 -            let _ = DestroyIcon(self.green);
 -            let _ = DestroyIcon(self.amber);
 -            let _ = DestroyIcon(self.red);
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+    use crate::logic::tray_dot_for;
-+
-+    #[test]
-+    fn loads_four_icons_and_keeps_native_status_rules() {
-+        let set = StatusIcons::create().expect("load embedded icon groups");
-+        assert_eq!(set.for_dot(tray_dot_for(true, false, 50)), set.normal());
-+        assert_eq!(set.for_dot(tray_dot_for(true, true, 0)), set.syncing.0);
-+        assert_eq!(set.for_dot(tray_dot_for(true, false, 51)), set.syncing.0);
-+        assert_eq!(set.for_dot(tray_dot_for(false, true, 51)), set.offline());
-+        let icons = [set.normal(), set.syncing.0, set.offline(), set.error()];
-+        for (i, icon) in icons.iter().enumerate() {
-+            assert!(!icon.is_invalid() && !icons[..i].contains(icon));
++            let _ = DestroyIcon(self.0);
          }
      }
  }
--
+ 
 -/// Render a crisp 32x32 anti-aliased RGBA status dot into a native Win32 `HICON`.
 -fn create_dot_icon(fill: (u8, u8, u8), border: (u8, u8, u8)) -> windows_core::Result<HICON> {
 -    const SIZE: i32 = 32;
@@ -183,7 +350,13 @@
 -        },
 -        ..Default::default()
 -    };
--
++pub struct StatusIcons {
++    normal: OwnedIcon,
++    syncing: OwnedIcon,
++    offline: OwnedIcon,
++    error: OwnedIcon,
++}
+ 
 -    unsafe {
 -        let mut bits_ptr = std::ptr::null_mut();
 -        let hbm_color: HBITMAP =
@@ -192,20 +365,35 @@
 -            let _ = DeleteObject(hbm_color.into());
 -            return Err(windows_core::Error::from_thread());
 -        }
--
++impl StatusIcons {
++    pub fn create() -> windows_core::Result<Self> {
++        Ok(Self {
++            normal: OwnedIcon::load(1)?,
++            syncing: OwnedIcon::load(2)?,
++            offline: OwnedIcon::load(3)?,
++            error: OwnedIcon::load(4)?,
++        })
++    }
+ 
 -        let pixels =
 -            std::slice::from_raw_parts_mut(bits_ptr.cast::<u8>(), (SIZE * SIZE * 4) as usize);
 -        let center = (SIZE as f32 - 1.0) / 2.0;
 -        let outer_r = 12.5_f32;
 -        let inner_r = 9.5_f32;
--
++    pub fn normal(&self) -> HICON {
++        self.normal.0
++    }
+ 
 -        for y in 0..SIZE {
 -            for x in 0..SIZE {
 -                let dx = x as f32 - center;
 -                let dy = y as f32 - center;
 -                let dist = (dx * dx + dy * dy).sqrt();
 -                let idx = ((y * SIZE + x) * 4) as usize;
--
++    pub fn offline(&self) -> HICON {
++        self.offline.0
++    }
+ 
 -                // Anti-aliased coverage across the outer circle edge.
 -                let alpha_f = (outer_r + 0.75 - dist).clamp(0.0, 1.0);
 -                if alpha_f <= 0.0 {
@@ -225,7 +413,10 @@
 -                pixels[idx + 3] = a;
 -            }
 -        }
--
++    pub fn error(&self) -> HICON {
++        self.error.0
++    }
+ 
 -        let hbm_mask: HBITMAP = CreateBitmap(SIZE, SIZE, 1, 1, None);
 -        let icon_info = ICONINFO {
 -            fIcon: BOOL(1),
@@ -238,13 +429,35 @@
 -        let _ = DeleteObject(hbm_color.into());
 -        let _ = DeleteObject(hbm_mask.into());
 -        icon
--    }
--}
--
++    pub fn for_dot(&self, dot: TrayDot) -> HICON {
++        match dot {
++            TrayDot::Green => self.normal(),
++            TrayDot::Amber => self.syncing.0,
++            TrayDot::Red => self.offline(),
++        }
+     }
+ }
+ 
 -fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
 -    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
 -}
--
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::logic::tray_dot_for;
+ 
 -fn premul(c: u8, a: u8) -> u8 {
 -    ((u16::from(c) * u16::from(a) + 127) / 255) as u8
--}
++    #[test]
++    fn loads_four_icons_and_keeps_native_status_rules() {
++        let set = StatusIcons::create().expect("load embedded icon groups");
++        assert_eq!(set.for_dot(tray_dot_for(true, false, 50)), set.normal());
++        assert_eq!(set.for_dot(tray_dot_for(true, true, 0)), set.syncing.0);
++        assert_eq!(set.for_dot(tray_dot_for(true, false, 51)), set.syncing.0);
++        assert_eq!(set.for_dot(tray_dot_for(false, true, 51)), set.offline());
++        let icons = [set.normal(), set.syncing.0, set.offline(), set.error()];
++        for (i, icon) in icons.iter().enumerate() {
++            assert!(!icon.is_invalid() && !icons[..i].contains(icon));
++        }
++    }
+ }

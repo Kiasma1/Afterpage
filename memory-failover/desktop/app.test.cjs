@@ -140,6 +140,8 @@ test('service page shows native controls and distinct spool count without exposi
   assert.match(html,/主库可读/);
   assert.equal((html.match(/data-tray=/g)||[]).length,10);
   assert.match(html,/待回灌 15 条/);
+  assert.match(html,/data-tray="window"[^>]*>高级管理/);
+  assert.doesNotMatch(html,/>打开主窗口</);
   assert.match(html,/托盘开机自启 · 已开启/);
   assert.match(html,/D:\/snapshots/);
   assert.doesNotMatch(html,/do-not-show/);

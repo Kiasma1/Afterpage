@@ -105,7 +105,7 @@ static partial class QaWindow {
         step = "tray-copy";
         Publish("starting");
         Install("ai-memory.exe", "2b04700b8b3b09e8a870b83069359e5410477b2a947485c82ff80c391433fdbc");
-        Install("ai-memory-windows.exe", "3d050a17813873dcd7f2d75e85f6a2dae414419f932f343d68eb42734b3688cb");
+        Install("ai-memory-windows.exe", "6865e777ff034a28f96049695392d3037d4ade049ecbe4e37584245219a3e993");
         Install("vcruntime140.dll", "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4");
         Install("vcruntime140_1.dll", "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8");
         step = "tray-init";

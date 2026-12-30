@@ -334,7 +334,7 @@ async function runVault(action,s){
 }
 // Native ai-memory companion. No tokens, file paths or arbitrary commands from the UI.
 const trayActions={
- window:['打开主窗口','打开 ai-memory 原生控制台。'],
+ window:['高级管理','打开 ai-memory 原生控制台。'],
  browser:['在默认浏览器打开','原托盘会将本机控制台密码复制到系统剪贴板，覆盖当前内容。请注意剪贴板历史和跨设备同步。'],
  logs:['打开日志目录','打开本机 ai-memory 的日志目录。'],
  drain:['立即回灌','将全机积压的主库事件交回 ai-memory 处理。完成后可刷新查看剩余数量。'],
@@ -371,7 +371,7 @@ function serviceHtml(s){
  '<div class="panel servicePanel"><div class="line between"><h2>ai-memory</h2><div class="line">'+badge(s.available?'托盘运行中':'托盘未连接',s.available?'good':'warn')+
  badge(state,running?'good':'warn')+(project?badge(primary,stats?.primary==='healthy'?'good':'warn'):'')+badge(queued,s.spool===0?'':'warn')+'</div></div>'+
  (!s.available?'<div class="notice warn">'+esc(s.reason||'请确认原生托盘已启动，然后刷新。')+'</div>'+(s.canStart?row('原生托盘','复用已安装的 ai-memory Windows 程序。','start-tray'):''):'')+
- row('原生控制台','浏览器入口会自动复制密码到剪贴板。','window','browser')+
+ row('ai-memory 控制台','托盘双击打开续页。浏览器入口会自动复制密码到剪贴板。','window','browser')+
  row('主库积压','全机原生队列，与单个项目的桥接待处理分开统计。','drain')+
  row('主库热备份','仅保存 ai-memory，位置为 <span class="path">'+esc(s.backupDir||'待核对')+'</span>。','backup')+
  row('运行日志','在文件资源管理器中查看原生日志。','logs')+'</div>'+

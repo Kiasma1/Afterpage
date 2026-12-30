@@ -18,7 +18,7 @@ $output = [IO.Path]::GetFullPath($OutputDirectory)
 $build = Join-Path $output 'build'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
 $target = 'x86_64-pc-windows-msvc'
-$setup = Join-Path $output 'Afterpage-0.2.0-Windows-x64-Setup.exe'
+$setup = Join-Path $output 'Afterpage-0.2.1-Windows-x64-Setup.exe'
 $previousTarget = $env:CARGO_TARGET_DIR
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location -LiteralPath $PSScriptRoot
@@ -57,7 +57,7 @@ try {
     cargo build --release --locked --target $target -j 2
     if ($LASTEXITCODE) { throw 'Release build failed' }
     $program = Join-Path $build "$target\release\MemoryDesk.exe"
-    if ((Get-Item -LiteralPath $program).VersionInfo.FileVersion -ne '0.2.0') { throw 'Version mismatch' }
+    if ((Get-Item -LiteralPath $program).VersionInfo.FileVersion -ne '0.2.1') { throw 'Version mismatch' }
     $payload = [IO.File]::ReadAllBytes($program)
     foreach ($encoding in @([Text.Encoding]::UTF8,[Text.Encoding]::Unicode)) {
         $text = $encoding.GetString($payload)

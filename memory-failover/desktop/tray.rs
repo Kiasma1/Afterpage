@@ -44,7 +44,8 @@ use windows_sys::{
 };
 
 // The installed companion has no Authenticode signature. Pin the whole image.
-const DIGEST: &str = "3d050a17813873dcd7f2d75e85f6a2dae414419f932f343d68eb42734b3688cb";
+const DIGEST: &str = "6865e777ff034a28f96049695392d3037d4ade049ecbe4e37584245219a3e993";
+const LEGACY_DIGEST: &str = "3d050a17813873dcd7f2d75e85f6a2dae414419f932f343d68eb42734b3688cb";
 const COMPANION: &str = r"Programs\ai-memory\ai-memory-windows.exe";
 const UNKNOWN: &str = "托盘程序版本或安装位置未通过核验，已禁用控制";
 const CHANGED: &str = "托盘正在切换或身份无法核对，请稍后刷新";
@@ -68,7 +69,7 @@ fn ready_to_start(exe: &Path) -> Result<MutexGuard<'static, Option<Child>>> {
 
 fn route(id: &str, confirm: bool) -> Result<Option<usize>> {
     let menu = match id {
-        "window" => return Ok(Some(1001)),
+        "window" => return Ok(Some(1011)),
         "browser" => Some(1002),
         "drain" => Some(1003),
         "backup" => Some(1004),
@@ -103,10 +104,19 @@ fn installed(exe: &Path) -> Result<File> {
         .share_mode(1)
         .open(exe)
         .context(UNKNOWN)?;
-    ensure!(file.metadata().context(UNKNOWN)?.len() == 609_792, UNKNOWN);
+    let size = file.metadata().context(UNKNOWN)?.len();
+    ensure!(matches!(size, 742_400 | 609_792), UNKNOWN);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).context(UNKNOWN)?;
-    ensure!(format!("{:x}", Sha256::digest(bytes)) == DIGEST, UNKNOWN);
+    ensure!(
+        format!("{:x}", Sha256::digest(bytes))
+            == if size == 742_400 {
+                DIGEST
+            } else {
+                LEGACY_DIGEST
+            },
+        UNKNOWN
+    );
     Ok(file)
 }
 
@@ -142,6 +152,10 @@ fn process(pid: u32, expected: &Path, min_birth: u64) -> Result<OwnedHandle> {
         );
         Ok(handle)
     }
+}
+
+pub(super) fn same_image(pid: u32) -> bool {
+    env::current_exe().is_ok_and(|image| process(pid, &image, 0).is_ok())
 }
 
 fn window() -> Result<Option<(HWND, u32)>> {
@@ -350,6 +364,14 @@ pub fn status() -> Result<Value> {
     Ok(out)
 }
 
+fn console_id(command: usize, bytes: u64) -> usize {
+    if command == 1011 && bytes == 609_792 {
+        1001
+    } else {
+        command
+    }
+}
+
 pub fn command(id: &str, confirm: bool) -> Result<Value> {
     let menu = route(id, confirm)?;
     let exe = local()?.join(COMPANION);
@@ -371,6 +393,8 @@ pub fn command(id: &str, confirm: bool) -> Result<Value> {
         *started = Some(child);
         return Ok(json!({"message":"已提交托盘启动请求，请稍后刷新状态"}));
     };
+    // The verified pre-0.2.1 companion calls its native console 1001.
+    let cmd = console_id(cmd, file.metadata().context(UNKNOWN)?.len());
     let (hwnd, pid, guard) = tray.context("请先启动 ai-memory 托盘")?;
     let service = if matches!(id, "stop" | "restart" | "stop-exit") {
         service_guards(&exe, id == "restart")?
@@ -422,7 +446,10 @@ mod tests {
         .iter()
         .enumerate()
         {
-            assert_eq!(route(id, true).unwrap(), Some(1001 + i));
+            let cmd = route(id, true).unwrap().unwrap();
+            assert_eq!(cmd, if i == 0 { 1011 } else { 1001 + i });
+            assert_eq!(console_id(cmd, 742_400), cmd);
+            assert_eq!(console_id(cmd, 609_792), 1001 + i);
             assert_eq!(route(id, false).is_ok(), matches!(*id, "window" | "logs"));
         }
         assert_eq!(route("autostart-off", true).unwrap(), Some(1008));

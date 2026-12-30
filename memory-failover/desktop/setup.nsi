@@ -15,8 +15,8 @@ ShowUninstDetails nevershow
 !include "x64.nsh"
 
 !define APP "续页 Afterpage 双库版"
-!define VER "0.2.0"
-!define OWNER "Kiasma1.Afterpage.0.2.0.x64"
+!define VER "0.2.1"
+!define OWNER "Kiasma1.Afterpage.0.2.1.x64"
 !define EDGE "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\Kiasma1.AfterpageDual"
 !define EXE "MemoryDesk.exe"
@@ -24,7 +24,7 @@ Name "${APP}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\AfterpageDual"
 BrandingText "Afterpage ${VER}"
-VIProductVersion "0.2.0.0"
+VIProductVersion "0.2.1.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} 安装程序"
 VIAddVersionKey "LegalCopyright" "Copyright © 2026 Kiasma1"
@@ -38,7 +38,7 @@ VIAddVersionKey "ProductVersion" "${VER}"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "续页已安装"
-!define MUI_FINISHPAGE_TEXT "打开续页查看双库初始化进度。完成后重启 AI 客户端，在 Codex 的 /hooks 中审核续页的两条命令。"
+!define MUI_FINISHPAGE_TEXT "双击托盘打开续页，在「高级管理」查看 ai-memory 控制台。完成后重启 AI 客户端，在 Codex 的 /hooks 中审核续页的两条命令。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "打开续页"
 !insertmacro MUI_PAGE_FINISH
@@ -100,7 +100,7 @@ Function .onInit
     StrCmp $2 "$RealParent" 0 invalid
     IfFileExists "$RealParent\*.*" +2
     Goto invalid
-    StrCpy $RegPath "Software\AfterpageInstallerTest-020"
+    StrCpy $RegPath "Software\AfterpageInstallerTest-021"
     StrCpy $DesktopLink "$RealParent\AfterpageSandbox-Desktop.lnk"
     StrCpy $StartLink "$RealParent\AfterpageSandbox-Start.lnk"
     StrCpy $AutoLink "$RealParent\AfterpageSandbox-Login.lnk"

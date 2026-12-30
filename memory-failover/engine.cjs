@@ -117,7 +117,7 @@ async function serve(enable){
   if(!guard){if(enable)save(file('rescan'),'1');return}
   const cfg=await config(),db=bridge.outbox(base);
   const adapters=bridge.stores(base,cfg,aim);
-  const state={aim:{online:false},hs:{online:false},clients:hooks.install(base)};
+  const state={managerPid:process.pid,aim:{online:false},hs:{online:false},clients:hooks.install(base)};
   const update=()=>publishStatus({...state,at:Date.now(),paused:has('paused'),...bridge.summary(db)});
   let closing=false, retryAt=0, nextScan=Date.now()+60000;
   const stopping=()=>closing||disabled();

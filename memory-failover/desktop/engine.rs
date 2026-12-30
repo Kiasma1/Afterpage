@@ -9,7 +9,7 @@ use windows_sys::Win32::{
     },
 };
 
-fn command(kind: &str) -> Result<Command> {
+pub(super) fn command(kind: &str) -> Result<Command> {
     let dir = env::current_exe()?
         .parent()
         .context("缺少程序目录")?
@@ -21,7 +21,11 @@ fn command(kind: &str) -> Result<Command> {
     let mut cmd = Command::new(dir.join("node.exe"));
     cmd.current_dir(&dir)
         .arg("--no-warnings")
-        .arg(dir.join("engine.cjs"))
+        .arg(dir.join(if kind == "console" {
+            "aim-runtime.cjs"
+        } else {
+            "engine.cjs"
+        }))
         .arg(kind)
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
@@ -59,7 +63,11 @@ pub(super) fn host(kind: &str) -> Result<()> {
             CloseHandle(job);
             bail!("无法隔离后台服务")
         }
-        let result = child.wait();
+        let result = if matches!(kind, "serve" | "enable") && installed() {
+            crate::managed_tray::wait(&mut child)
+        } else {
+            child.wait()
+        };
         CloseHandle(job);
         ensure!(result?.success(), "后台服务未正常结束");
     }

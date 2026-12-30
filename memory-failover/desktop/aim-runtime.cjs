@@ -176,7 +176,7 @@ async function start(base, port) {
   const dir = location(base);
   const token = randomBytes(32).toString('hex');
   const child = spawn(EXE, ['serve', '--transport', 'http', '--bind', HOST + ':' + port,
-    '--no-watcher'], {
+    '--no-watcher','--enable-web'], {
       cwd: __dirname, env: environment(base, token), windowsHide: true, stdio: 'ignore'
     });
   let failed;
@@ -235,3 +235,123 @@ async function write(base, port, project, path, body) {
 }
 
 module.exports = { ownerAgent, prepare, start, recent, read, write };
+
+// WebView's private protocol talks to this worker over a pair of pipes.
+// No local proxy listener, credentials in URLs, clipboard writes or cookies.
+const limit = 16 * 1024 * 1024;
+const local = new Set(['http://afterpage.localhost','afterpage://localhost']);
+let checked;
+async function consoleOwner(base) {
+  const ports = JSON.parse(fs.readFileSync(join(base,'ports.json'),'utf8'));
+  const server = connection(base,ports.aim);
+  if (server !== checked) {
+    const pid = server.pid;
+    if (pid > 0xffffffff) throw denied();
+    // Verify the installed binary and the live process. ownerAgent also
+    // checks both TCP endpoints before sending data on every new socket.
+    checkFile(EXE,EXE_SHA);
+    const ps = join(SYSTEM,'WindowsPowerShell','v1.0','powershell.exe');
+    await promisify(execFile)(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',
+      "if((Get-Process -Id "+pid+" -ErrorAction Stop).Path -ne $env:AFTERPAGE_IMAGE){exit 1}"],{
+      env:{SystemRoot:process.env.SystemRoot,PATH:SYSTEM,AFTERPAGE_IMAGE:EXE},
+      windowsHide:true,timeout:10000,maxBuffer:65536
+    });
+    checked = server;
+  }
+  return server;
+}
+
+function consolePath(value) {
+  if (typeof value !== 'string' || value.length > 16384 ||
+      !/^\/(?:web|api\/v1)(?:[/?]|$)/.test(value) || /[^\x21-\x7e]|[#\\]/.test(value)) throw denied();
+  const raw = value.split('?')[0];
+  if (raw.includes('//') || /%(?:2f|5c|25)/i.test(raw)) throw denied();
+  const decoded = decodeURIComponent(raw);
+  if (/[\x00-\x1f\x7f]|(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded)) throw denied();
+  return value;
+}
+
+async function consoleRequest(base, {id,path,method,body,headers}) {
+  path = consolePath(path);
+  const meta = Object.fromEntries(Object.entries(headers||{}).map(([k,v])=>[k.toLowerCase(),v]));
+  const write = method === 'POST' && path.startsWith('/web/');
+  if (!write && method !== 'GET' && method !== 'HEAD') throw denied();
+  if (meta.origin && !local.has(meta.origin)) throw denied();
+  if (write && !local.has(meta.origin)) throw denied();
+  if (typeof body !== 'string' || body.length>4*Math.ceil(limit/3)) throw denied();
+  const bytes = Buffer.from(body,'base64');
+  if (bytes.length>limit || (!write && bytes.length) || bytes.toString('base64')!==body) throw denied();
+  const owner = await consoleOwner(base);
+  const outgoing = {authorization:'Bearer '+owner.token,'accept-encoding':'identity'};
+  for (const key of ['accept','accept-language','content-type']) {
+    const value=meta[key];
+    if (typeof value==='string' && value.length<2048) outgoing[key]=value;
+  }
+  if (write) {
+    outgoing.origin='http://'+HOST+':'+owner.port;
+    outgoing['content-length']=bytes.length;
+  }
+  return new Promise((resolve,reject)=>{
+    const req=http.request({host:HOST,port:owner.port,agent:owner.agent,
+      method,path,headers:outgoing,signal:AbortSignal.timeout(20000)},res=>{
+      const chunks=[];
+      let length=0;
+      res.on('error',reject);
+      res.on('data',chunk=>{
+        length+=chunk.length;
+        if (length>limit) return res.destroy(failure('E2BIG'));
+        chunks.push(chunk);
+      });
+      res.on('end',()=>{
+        const data=Buffer.concat(chunks);
+        const responseHeaders={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
+        for (const h of ['content-type','content-security-policy','content-language']) {
+          if (typeof res.headers[h]==='string') responseHeaders[h]=res.headers[h];
+        }
+        if (res.statusCode>=300 && res.statusCode<400) {
+          try { responseHeaders.location=consolePath(res.headers.location); }
+          catch { return reject(denied()); }
+        }
+        if (data.includes(owner.token) || JSON.stringify(responseHeaders).includes(owner.token)) return reject(denied());
+        resolve({id,status:res.statusCode,headers:responseHeaders,body:data.toString('base64')});
+      });
+    });
+    req.on('error',reject);
+    req.end(bytes);
+  });
+}
+
+async function serveConsole() {
+  const base=join(process.env.LOCALAPPDATA,'Afterpage','engine');
+  const pending=new Set();
+  let tail='';
+  async function run(line) {
+    let request;
+    try {
+      request=JSON.parse(line);
+      if (!Number.isSafeInteger(request?.id) || request.id<0) return;
+      const reply=await consoleRequest(base,request);
+      process.stdout.write(JSON.stringify(reply)+'\n');
+    } catch(e) {
+      if (Number.isSafeInteger(request?.id)) process.stdout.write(JSON.stringify({
+        id:request.id,status:e.status===403?403:503,headers:{'cache-control':'no-store'},body:''
+      })+'\n');
+    }
+  }
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) {
+    const lines=(tail+chunk).split('\n');
+    tail=lines.pop();
+    if (tail.length>4*Math.ceil(limit/3)+65536) throw denied();
+    for (const line of lines) {
+      while (pending.size>=4) await Promise.race(pending);
+      const item=run(line).finally(()=>pending.delete(item));
+      pending.add(item);
+    }
+  }
+  await Promise.allSettled(pending);
+  active?.agent.destroy();
+}
+if (require.main===module && process.argv[2]==='console') {
+  serveConsole().catch(()=>process.exit(1));
+}

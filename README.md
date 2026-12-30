@@ -5,7 +5,7 @@
 <h1 align="center">续页 · Afterpage</h1>
 
 <p align="center">每一次对话，都有前文。</p>
-<p align="center">Windows x64 · Rust · WebView2 · 0.2.0</p>
+<p align="center">Windows x64 · Rust · WebView2 · 0.2.1</p>
 <p align="center"><a href="Afterpage-Iris-Identity.pdf">品牌手册 PDF</a> · <a href="memory-failover/维护.md">部署与维护</a> · <a href="memory-failover/browser/README.md">浏览器扩展</a> · <a href="LICENSE">MITNC-1.1</a></p>
 
 续页是一款面向 Windows 的本地 AI 记忆管理工具。它把 ai-memory 和 Hindsight 放在同一个界面里，让你按项目查找对话、查看会话时间线，并在不同客户端之间接续工作。
@@ -14,7 +14,7 @@
 
 ## 下载 Windows 双库版
 
-**[下载续页 0.2.0 · Windows x64 安装包](https://github.com/Kiasma1/Afterpage/releases/download/v0.2.0/Afterpage-0.2.0-Windows-x64-Setup.exe)**　[发布说明和 SHA-256](https://github.com/Kiasma1/Afterpage/releases/tag/v0.2.0)　[保留 0.1.6 单机版](https://github.com/Kiasma1/Afterpage/releases/tag/v0.1.6)
+**[下载续页 0.2.1 · Windows x64 安装包](https://github.com/Kiasma1/Afterpage/releases/download/v0.2.1/Afterpage-0.2.1-Windows-x64-Setup.exe)**　[发布说明和 SHA-256](https://github.com/Kiasma1/Afterpage/releases/tag/v0.2.1)　[保留 0.1.6 单机版](https://github.com/Kiasma1/Afterpage/releases/tag/v0.1.6)
 
 适用于 Windows 10 / 11 x64。使用当前用户安装，安装包未作代码签名。首次启动需要联网，预留至少 2 GB 磁盘空间。
 
@@ -23,6 +23,13 @@
 3. 用 Codex、Antigravity 或 Gemini CLI 在一个本地项目里完成一轮对话。打开「查看接续记录」确认主库和备用库均显示「已核验」。换一个已接入的客户端，打开同一项目，输入 **继续之前的工作**。
 
 自动接入面向已有用户配置的客户端。浏览器扩展仍需主动开启。遇到已部署的独立桥接，续页保留原配置和服务。双库版与 0.1.6 的安装位置和快捷方式分开，手动笔记沿用同一份本地数据库。
+
+### 托盘与更新
+
+双击鸢尾紫托盘图标或点击「打开主窗口」回到续页。已经打开的窗口会重新显示。选择「高级管理」可在独立窗口中使用 ai-memory 原生控制台。
+
+- 已安装 0.2.0 双库版时，请先关闭窗口，从 Windows 设置卸载旧版本，再安装 0.2.1。个人数据和运行环境会保留。
+- 已有独立桥接及原生托盘时，使用[独立桥接更新包](https://github.com/Kiasma1/Afterpage/releases/download/v0.2.1/Afterpage-0.2.1-Existing-Bridge-x64.zip)中的两个程序，按内附说明成对更新。此方式继续使用原有数据库、客户端配置及登录启动项。
 
 ### 保存范围
 
@@ -75,7 +82,7 @@ cargo build --release --locked
 | [desktop](memory-failover/desktop/) | Rust 桌面程序、内嵌界面、图标、快照工具和测试 |
 | [browser](memory-failover/browser/) | Chrome 与 Edge 扩展和 Native Messaging 注册 |
 | [会话排序补丁](memory-failover/late-session-end.patch) | 防止较晚到达的旧会话交接覆盖较新任务 |
-| [托盘补丁](memory-failover/desktop/afterpage-tray.patch) | 为原生 Windows 托盘接入续页的四组图标 |
+| [托盘补丁](memory-failover/desktop/afterpage-tray.patch) | 独立桥接原生托盘的主窗口、高级管理和四组图标 |
 | [品牌手册](Afterpage-Iris-Identity.pdf) | 图标、配色、字标和使用示例 |
 
 ## 部署前须知
